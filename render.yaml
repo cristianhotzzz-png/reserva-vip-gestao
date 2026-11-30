@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: reserva-vip-gestao
+    runtime: node
+    plan: free
+    region: virginia
+    buildCommand: npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: SUPABASE_URL
+        value: https://moqgoyfdvqqwxlvarxkq.supabase.co
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
