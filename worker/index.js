@@ -28,7 +28,7 @@ async function api(request, env, owner, path) {
     if (typeof input[field] !== 'string' || input[field].length > max) return response({error:'Confira o preenchimento dos campos.'}, 400);
     record[field] = input[field].trim();
   }
-  const optionalFields = {address:350,mode:30,packageOption:2,gearbox:22,lessonsA:3,lessonsB:3,minutesA:3,minutesB:3,subtotalA:16,otherAmount:16,examVehicle:90,contractMode:6,vehicle:25,payType:10,cashMethod:8,entry:16,installments:2,parcel:16,paymentDetails:160};
+  const optionalFields = {address:350,mode:30,packageOption:2,gearbox:22,lessonsA:3,lessonsB:3,minutesA:3,minutesB:3,subtotalA:16,otherAmount:16,examVehicle:90,contractMode:6,vehicle:25,payType:10,cashMethod:8,entry:16,installments:2,parcel:16,paymentDetails:160,recyclingContract:16000};
   for (const [field,max] of Object.entries(optionalFields)) {
     const value = input[field] ?? '';
     if (typeof value !== 'string' || value.length > max) return response({error:'Confira os campos do contrato.'},400);
@@ -73,3 +73,4 @@ export default {
     }});
   }
 };
+
