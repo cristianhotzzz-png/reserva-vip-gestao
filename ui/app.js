@@ -150,6 +150,7 @@ function open(row, initialPane) {
   current = row || {id:crypto.randomUUID(),revision:0};
   if (fields.category.options.length > 3) fields.category.remove(3);
   form.reset();
+  resetRecycling(row);
   contractMode = row?.payType ? row.contractMode || 'auto' : row ? 'manual' : 'auto';
   fields.category.value = row?.category || 'B';
   fields.mode.value = row?.mode || (row ? '' : modes[0]);
@@ -206,7 +207,7 @@ form.addEventListener('submit', async event => {
   try {
     const created = await request('/api/alunos/'+current.id,{
       method:'PUT',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({...record,contractMode,revision:current.revision})
+      body:JSON.stringify({...record,contractMode,recyclingContract:current.recyclingContract || '',revision:current.revision})
     });
     students = [created,...students.filter(row => row.id !== created.id)];
     $('editor').close();
@@ -259,11 +260,140 @@ $('print').onclick = () => {
 $('editor').addEventListener('cancel', event => { if (saving) event.preventDefault(); });
 $('close').onclick = () => $('editor').close();
 $('add').onclick = () => open(null,'record');
+const backupButton = node('button','Baixar backup','secondary');
+backupButton.type = 'button';
+$('add').before(backupButton);
+backupButton.onclick = async () => {
+  backupButton.disabled = true;
+  backupButton.textContent = 'Preparando backup…';
+  try {
+    const records = await request('/api/alunos', {cache:'no-store'});
+    if (!Array.isArray(records)) throw new Error('O painel retornou um formato inesperado.');
+    const backup = {version:1, exportedAt:new Date().toISOString(), students:records};
+    const file = new Blob([JSON.stringify(backup,null,2)], {type:'application/json;charset=utf-8'});
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'reserva-vip-backup-'+today()+'.json';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  } catch (error) {
+    window.alert('Não foi possível baixar o backup. '+error.message);
+  } finally {
+    backupButton.disabled = false;
+    backupButton.textContent = 'Baixar backup';
+  }
+};
 $('filter').onchange = render;
 $('search').oninput = render;
 for (const button of document.querySelectorAll('[data-tab]')) button.onclick = () => selectTab(button.dataset.tab);
 for (const button of document.querySelectorAll('[data-pane]')) button.onclick = () => selectPane(button.dataset.pane);
+
+const recycling = node('details');
+const recyclingBody = node('div');
+const recyclingTitle = node('summary','Contrato de reciclagem de condutores infratores');
+const recyclingStatus = node('p');
+recyclingStatus.setAttribute('role','status');
+const recyclingFields = {};
+for (const [key,label] of Object.entries({
+  cnh:'Número da CNH', process:'Número do processo (se houver)', modality:'Modalidade ou prestador autorizado',
+  schedule:'Período e local ou plataforma', price:'Valor do serviço contratado (R$)', payment:'Forma de pagamento e vencimentos',
+  scope:'Serviço contratado com o CFC'
+})) {
+  const wrapper = node('label',label);
+  const input = node('input');
+  input.maxLength = 250;
+  recyclingFields[key] = input;
+  wrapper.append(input);
+  recyclingBody.append(wrapper);
+}
+const recyclingText = node('textarea');
+recyclingText.rows = 12;
+recyclingText.maxLength = 16000;
+const recyclingLabel = node('label','Texto do contrato de reciclagem');
+recyclingLabel.append(recyclingText);
+const recyclingButtons = node('div',undefined,'contract-actions');
+for (const [label,handle] of [
+  ['Gerar contrato',generateRecycling],
+  ['Salvar contrato',saveRecycling],
+  ['Imprimir / salvar em PDF',printRecycling]
+]) {
+  const button = node('button',label,'secondary');
+  button.type = 'button';
+  button.onclick = handle;
+  recyclingButtons.append(button);
+}
+recyclingBody.append(recyclingButtons,recyclingLabel);
+recycling.append(recyclingTitle,recyclingStatus,recyclingBody);
+$('contractPane').append(recycling);
+
+function resetRecycling(row) {
+  recycling.open = false;
+  recyclingBody.hidden = !row;
+  recyclingStatus.textContent = row ? '' : 'Salve a ficha do aluno antes de emitir este contrato.';
+  recyclingText.value = row?.recyclingContract || '';
+  for (const input of Object.values(recyclingFields)) input.value = '';
+}
+
+function generateRecycling() {
+  if (!current?.revision || saving) return;
+  const {name,cpf,phone,address} = current;
+  const v = Object.fromEntries(Object.entries(recyclingFields).map(([key,input]) => [key,input.value.trim()]));
+  const price = Number(v.price.replace(',','.'));
+  if (!name || !cpf || !address || !v.cnh || !v.modality || !v.schedule || !v.scope || !v.payment || !/^\d+(?:[.,]\d{1,2})?$/.test(v.price) || !Number.isFinite(price)) {
+    recyclingStatus.textContent = 'Confira nome, CPF e endereço na ficha. Preencha CNH, modalidade, período, serviço, valor e pagamento.';
+    return;
+  }
+  if (recyclingText.value.trim() && !confirm('Substituir o texto atual do contrato de reciclagem?')) return;
+  const amount = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(price);
+  recyclingText.value = [
+    'CONTRATO DE PRESTAÇÃO DE SERVIÇOS — RECICLAGEM DE CONDUTORES INFRATORES',
+    'CFC: AUTO ESCOLA RESERVA VIP LTDA · CNPJ 65.081.277/0001-31\nAv. Coronel Rogério Borba, 1297, Sala 2, Centro, Reserva–PR · WhatsApp (42) 99923-0294',
+    'Condutor: '+name+' · CPF '+cpf+' · CNH '+v.cnh+'\nEndereço: '+address+(phone ? '\nWhatsApp: '+phone : '')+(v.process ? '\nProcesso: '+v.process : ''),
+    '1. OBJETO\nServiço contratado: '+v.scope+'.\nModalidade e prestador: '+v.modality+'.\nPeríodo e local ou plataforma: '+v.schedule+'.\nO curso, a frequência, a avaliação e os registros seguem as regras vigentes do órgão de trânsito. Quando houver prestador externo, o CFC responde pelos serviços próprios descritos neste instrumento.',
+    '2. PREÇO E PAGAMENTO\nValor do serviço do CFC: '+amount+'.\nPagamento: '+v.payment+'.\nTaxas do DETRAN e serviços de terceiros, quando aplicáveis, são informados separadamente e pagos diretamente ao respectivo prestador. Serviços extras dependem de autorização prévia.',
+    '3. OBRIGAÇÕES\nO CFC prestará o serviço contratado, informará as etapas e entregará comprovantes. O condutor apresentará documentos válidos e cumprirá prazos, frequência e avaliações exigidas. A aprovação, a regularização da CNH e a liberação para dirigir dependem do cumprimento dos requisitos e da decisão do órgão competente.',
+    '4. CANCELAMENTO E REMARCAÇÃO\nPedidos podem ser feitos pelo WhatsApp do CFC. Em contratação fora do estabelecimento, aplica-se o direito legal de arrependimento de sete dias, com devolução integral na hipótese legal. Nos demais casos, o CFC apresentará demonstrativo dos serviços efetivamente prestados e da devolução cabível. Se o CFC inviabilizar o serviço, oferecerá reposição sem custo ou a restituição legalmente cabível.',
+    '5. DADOS PESSOAIS\nOs dados serão usados para matrícula, execução, pagamento e obrigações legais. O compartilhamento será limitado ao necessário para essas finalidades. Solicitações podem ser enviadas ao canal do CFC.',
+    'Reserva–PR, ____ de __________________ de ______.\n\nCondutor: ________________________________________\n\nRepresentante do CFC: ______________________________'
+  ].join('\n\n');
+  recyclingStatus.textContent = 'Contrato gerado. Confira e salve antes de fechar a ficha.';
+}
+
+async function saveRecycling() {
+  if (!current?.revision || saving) return;
+  if (!recyclingText.value.trim()) {
+    recyclingStatus.textContent = 'Gere ou preencha o texto do contrato primeiro.';
+    return;
+  }
+  saving = true;
+  try {
+    const saved = await request('/api/alunos/'+current.id,{
+      method:'PUT',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({...current,recyclingContract:recyclingText.value})
+    });
+    current = saved;
+    students = students.map(row => row.id === saved.id ? saved : row);
+    recyclingStatus.textContent = 'Contrato de reciclagem salvo.';
+    render();
+  } catch (error) { recyclingStatus.textContent = error.message; }
+  finally { saving = false; }
+}
+
+function printRecycling() {
+  if (!recyclingText.value.trim()) {
+    recyclingStatus.textContent = 'Gere ou preencha o texto do contrato primeiro.';
+    return;
+  }
+  $('paper').textContent = recyclingText.value;
+  window.print();
+}
+
 options(fields.mode,'Selecione',modes);
 options(fields.packageOption,'Selecione',packages);
 selectTab('overview');
 load();
+
+
