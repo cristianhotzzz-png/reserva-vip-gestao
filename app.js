@@ -1,0 +1,296 @@
+import {prices,modes,costsText,generateContract,packages,paymentText} from './contract.js';
+
+const contractStates = ['Sem contrato','Em preparação','Assinado'];
+const $ = id => document.getElementById(id);
+const form = $('studentForm');
+const fields = form.elements;
+const localDate = value => value ? value.split('-').reverse().join('/') : '—';
+const today = () => new Date().toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'});
+const contractState = row => row.signedOn ? 'Assinado' : row.contract ? 'Em preparação' : 'Sem contrato';
+let students = [];
+let tab = 'overview';
+let current;
+let loadError = '';
+let loading = true;
+let saving = false;
+let pane = 'record';
+let contractMode = '';
+
+function node(tag, value, className) {
+  const element = document.createElement(tag);
+  if (value !== undefined) element.textContent = value;
+  if (className) element.className = className;
+  return element;
+}
+
+function options(select, first, values) {
+  select.replaceChildren(...(first ? [new Option(first, '')] : []), ...values.map(value => new Option(value,value)));
+}
+
+function normalize(text) {
+  return text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+}
+
+function render() {
+  const signed = students.filter(row => row.signedOn).length;
+  const stats = [['Alunos cadastrados',students.length],['Contratos assinados',signed],['Contratos pendentes',students.length-signed]];
+  $('stats').replaceChildren(...stats.map(([label,value]) => {
+    const card = node('div',undefined,'stat');
+    card.append(node('span',label),node('strong',loading || loadError ? '—' : String(value)));
+    return card;
+  }));
+  const contracts = tab === 'contracts';
+  const query = normalize($('search').value.trim());
+  const digits = query.replace(/\D/g,'');
+  const chosen = $('filter').value;
+  const rows = students.filter(row =>
+    (!chosen || chosen === contractState(row)) &&
+    (!query || normalize([row.name,row.cpf,row.phone].join(' ')).includes(query) ||
+    (digits && !/[a-z]/.test(query) && [row.cpf,row.phone].some(value => value.replace(/\D/g,'').includes(digits))))
+  );
+  const headers = contracts ? ['Aluno','Categoria','Situação','Assinado em','Ação'] : ['Aluno','Categoria','Matrícula','Ação'];
+  const headings = node('tr');
+  for (const label of headers) headings.append(node('th',label));
+  $('columns').replaceChildren(headings);
+  $('count').textContent = loading || loadError ? '' : rows.length + (rows.length === 1 ? ' registro' : ' registros');
+  $('rows').replaceChildren(...rows.map(row => {
+    const tr = node('tr');
+    const status = contractState(row);
+    const badge = node('td');
+    badge.append(node('span',status,'pill'+(['Assinado','Concluído'].includes(status) ? ' done' : '')));
+    const action = node('td');
+    const button = node('button',contracts ? 'Ver contrato' : 'Abrir ficha','secondary');
+    button.addEventListener('click',() => open(row,contracts ? 'contract' : 'record'));
+    action.append(button);
+    tr.append(node('td',row.name),node('td',row.category),...(contracts ? [badge] : []),node('td',localDate(contracts ? row.signedOn : row.date)),action);
+    return tr;
+  }));
+  $('empty').hidden = Boolean(rows.length) && !loadError;
+  $('empty').replaceChildren();
+  if (loading) $('empty').append(node('p','Carregando cadastros…'));
+  else if (loadError) {
+    const retry = node('button','Tentar novamente','secondary');
+    retry.onclick = load;
+    $('empty').append(node('p',loadError),retry);
+  } else if (!rows.length) {
+    $('empty').append(node('strong',students.length ? 'Nenhum resultado' : 'Nenhum aluno cadastrado'),node('p',students.length ? 'Ajuste a busca ou o filtro.' : 'Use Novo aluno para fazer a primeira matrícula.'));
+  }
+}
+
+function selectTab(next) {
+  tab = next;
+  const info = {
+    overview:['Visão geral','Acompanhe as matrículas e os contratos da Reserva VIP.'],
+    students:['Alunos','Consulte e atualize as fichas de matrícula.'],
+    contracts:['Contratos','Prepare contratos individuais e acompanhe as assinaturas.']
+  };
+  $('pageTitle').textContent = info[tab][0];
+  $('subtitle').textContent = info[tab][1];
+  $('tableTitle').textContent = tab === 'contracts' ? 'Contratos por aluno' : 'Alunos';
+  $('stats').hidden = tab !== 'overview';
+  $('filter').hidden = tab !== 'contracts';
+  options($('filter'),'Todas as situações',contractStates);
+  for (const button of document.querySelectorAll('[data-tab]')) {
+    button.classList.toggle('active',button.dataset.tab === tab);
+    button.setAttribute('aria-pressed',String(button.dataset.tab === tab));
+  }
+  render();
+}
+
+function selectPane(next) {
+  pane = next;
+  $('recordPane').hidden = pane !== 'record';
+  $('contractPane').hidden = pane !== 'contract';
+  for (const button of document.querySelectorAll('[data-pane]')) {
+    button.classList.toggle('selected',button.dataset.pane === pane);
+    button.setAttribute('aria-pressed',String(button.dataset.pane === pane));
+  }
+}
+
+function updatePackageFields() {
+  const category = fields.category.value;
+  $('gearField').hidden = category === 'A';
+  for (const key of ['lessonsA','lessonsB','subtotalA']) $(key).hidden = category !== 'AB';
+  $('directCosts').textContent = costsText(category,fields.mode.value);
+}
+
+function updatePaymentFields(selection = fields.installments.value) {
+  const type = fields.payType.value;
+  $('cashField').hidden = type !== 'À vista';
+  $('entryField').hidden = $('parcelField').hidden = type !== 'Boleto';
+  $('installmentField').hidden = type !== 'Boleto' && type !== 'Crédito';
+  $('paymentDates').hidden = !type;
+  const maximum = type === 'Boleto' ? 3 : 12;
+  const choices = Array.from({length:maximum},(_,index) => new Option((index+1)+'x',String(index+1)));
+  if (type === 'Crédito') choices.unshift(new Option('À vista','0'));
+  fields.installments.replaceChildren(new Option('Selecione',''),...choices);
+  fields.installments.value = [...fields.installments.options].some(option => option.value === selection) ? selection : '';
+  updatePaymentSummary();
+}
+
+function updatePaymentSummary() {
+  try { $('paymentSummary').textContent = paymentText(formRecord()); }
+  catch { $('paymentSummary').textContent = current?.payment && !fields.payType.value ? 'Pagamento registrado: '+current.payment : ''; }
+}
+
+function formRecord() {
+  return {...Object.fromEntries(new FormData(form)),stage:current?.stage || 'Matrícula'};
+}
+
+function generated() {
+  return generateContract(formRecord());
+}
+
+function showContractError(error) {
+  selectPane('record');
+  $('formError').textContent = error.message;
+}
+
+function open(row, initialPane) {
+  current = row || {id:crypto.randomUUID(),revision:0};
+  if (fields.category.options.length > 3) fields.category.remove(3);
+  form.reset();
+  contractMode = row?.payType ? row.contractMode || 'auto' : row ? 'manual' : 'auto';
+  fields.category.value = row?.category || 'B';
+  fields.mode.value = row?.mode || (row ? '' : modes[0]);
+  if (row && !['A','B','AB'].includes(row.category)) fields.category.add(new Option(row.category,row.category));
+  for (const field of Object.keys(row || {})) {
+    if (fields.namedItem(field)) fields.namedItem(field).value = row[field];
+  }
+  updatePackageFields();
+  updatePaymentFields(row?.installments || '');
+  if (!row) fields.date.value = today();
+  $('modalTitle').textContent = row ? row.name : 'Novo aluno';
+  $('formError').textContent = '';
+  selectPane(initialPane);
+  $('editor').showModal();
+}
+
+async function request(url, init) {
+  const res = await fetch(url, init);
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) throw new Error(data?.error || 'Não foi possível conectar ao painel.');
+  return data;
+}
+
+async function load() {
+  loading = true;
+  loadError = '';
+  render();
+  try { students = await request('/api/alunos'); }
+  catch (error) { loadError = error.message; }
+  finally { loading = false; render(); }
+}
+
+form.addEventListener('invalid', event => {
+  if ($('recordPane').contains(event.target)) selectPane('record');
+  else selectPane('contract');
+},true);
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (saving) return;
+  if (contractMode === 'auto' && !current.signedOn) {
+    try { fields.contract.value = generated(); }
+    catch (error) { showContractError(error); return; }
+  }
+  saving = true;
+  const record = formRecord();
+  record.payment = current.payment || '';
+  if (record.payType) {
+    try { record.payment = paymentText(record); }
+    catch (error) { saving = false; showContractError(error); return; }
+  }
+  const controls = form.querySelectorAll('fieldset,input,select,textarea,button');
+  for (const control of controls) control.disabled = true;
+  $('formError').textContent = '';
+  try {
+    const created = await request('/api/alunos/'+current.id,{
+      method:'PUT',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({...record,contractMode,revision:current.revision})
+    });
+    students = [created,...students.filter(row => row.id !== created.id)];
+    $('editor').close();
+    render();
+  } catch (error) {
+    $('formError').textContent = error.message;
+  } finally {
+    for (const control of controls) control.disabled = false;
+    saving = false;
+  }
+});
+
+function updatePrice() {
+  const price = prices[fields.category.value]?.[fields.packageOption.value];
+  fields.amount.value = price ?? '';
+  updatePaymentSummary();
+}
+fields.category.onchange = () => { updatePackageFields(); updatePrice(); };
+fields.mode.onchange = updatePackageFields;
+fields.packageOption.onchange = updatePrice;
+fields.payType.onchange = () => updatePaymentFields('');
+form.addEventListener('input',updatePaymentSummary);
+fields.contract.addEventListener('input', () => { contractMode = 'manual'; });
+$('draft').onclick = () => {
+  if ((fields.signedOn.value || (contractMode === 'manual' && fields.contract.value.trim())) &&
+      !confirm('Substituir o texto atual e limpar a data de assinatura?')) return;
+  try {
+    fields.contract.value = generated();
+    fields.signedOn.value = '';
+    current = {...current,signedOn:''};
+    contractMode = 'auto';
+    $('formError').textContent = '';
+    fields.contract.focus();
+  } catch (error) { showContractError(error); }
+};
+$('print').onclick = () => {
+  if (contractMode === 'auto' && !current.signedOn) {
+    try { fields.contract.value = generated(); }
+    catch (error) { showContractError(error); return; }
+  }
+  if (!fields.contract.value.trim()) {
+    $('formError').textContent = 'Preencha o texto do contrato antes de imprimir.';
+    fields.contract.focus();
+    return;
+  }
+  $('formError').textContent = '';
+  $('paper').textContent = fields.contract.value;
+  window.print();
+};
+$('editor').addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+$('close').onclick = () => $('editor').close();
+$('add').onclick = () => open(null,'record');
+const backupButton = node('button','Baixar backup','secondary');
+backupButton.type = 'button';
+$('add').before(backupButton);
+backupButton.onclick = async () => {
+  backupButton.disabled = true;
+  backupButton.textContent = 'Preparando backup…';
+  try {
+    const records = await request('/api/alunos', {cache:'no-store'});
+    if (!Array.isArray(records)) throw new Error('O painel retornou um formato inesperado.');
+    const backup = {version:1, exportedAt:new Date().toISOString(), students:records};
+    const file = new Blob([JSON.stringify(backup,null,2)], {type:'application/json;charset=utf-8'});
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'reserva-vip-backup-'+today()+'.json';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  } catch (error) {
+    window.alert('Não foi possível baixar o backup. '+error.message);
+  } finally {
+    backupButton.disabled = false;
+    backupButton.textContent = 'Baixar backup';
+  }
+};
+$('filter').onchange = render;
+$('search').oninput = render;
+for (const button of document.querySelectorAll('[data-tab]')) button.onclick = () => selectTab(button.dataset.tab);
+for (const button of document.querySelectorAll('[data-pane]')) button.onclick = () => selectPane(button.dataset.pane);
+options(fields.mode,'Selecione',modes);
+options(fields.packageOption,'Selecione',packages);
+selectTab('overview');
+load();
+
