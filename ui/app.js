@@ -391,9 +391,96 @@ function printRecycling() {
   window.print();
 }
 
+
+const photoButton = node('button','Cadastrar por foto','secondary');
+photoButton.type = 'button';
+const photoInput = node('input');
+photoInput.type = 'file';
+photoInput.accept = 'image/*';
+photoInput.hidden = true;
+$('add').before(photoButton,photoInput);
+photoButton.onclick = () => photoInput.click();
+
+async function preparePhoto(file) {
+  if (file.size > 30_000_000) throw new Error('Escolha uma imagem de até 30 MB.');
+  let bitmap;
+  try { bitmap = await createImageBitmap(file); }
+  catch { throw new Error('Não foi possível abrir a imagem. Envie uma foto JPG ou PNG.'); }
+  try {
+    const canvas = document.createElement('canvas');
+    const ratio = Math.min(1,2400/Math.max(bitmap.width,bitmap.height));
+    canvas.width = Math.max(1,Math.round(bitmap.width*ratio));
+    canvas.height = Math.max(1,Math.round(bitmap.height*ratio));
+    const context = canvas.getContext('2d',{alpha:false});
+    context.fillStyle = 'white';
+    context.fillRect(0,0,canvas.width,canvas.height);
+    context.drawImage(bitmap,0,0,canvas.width,canvas.height);
+    const jpeg = await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.9));
+    if (!jpeg || jpeg.size > 5_000_000) throw new Error('A foto ficou grande demais para leitura.');
+    return jpeg;
+  } finally { bitmap.close(); }
+}
+
+function fillFromPhoto(data) {
+  const cpfDigits = String(data.cpf || '').replace(/\D/g,'');
+  const normalized = name => (name || '').normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
+  if (students.some(row=>(cpfDigits.length===11 && row.cpf?.replace(/\D/g,'')===cpfDigits) ||
+      (data.name && normalized(row.name)===normalized(data.name)))) {
+    throw new Error('Já existe uma ficha com esse nome ou CPF. Abra o cadastro existente para conferir.');
+  }
+  open(null,'record');
+  contractMode = 'manual';
+  for (const [key,limit] of Object.entries({name:180,phone:30,address:350})) fields[key].value = (data[key] || '').slice(0,limit);
+  if (cpfDigits.length===11) fields.cpf.value = data.cpf.slice(0,20);
+  fields.category.value = ['A','B','AB'].includes(data.category) ? data.category : '';
+  fields.category.required = true;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(data.date)) fields.date.value = data.date;
+  if (/^\d+(?:\.\d{1,2})?$/.test(data.amount) && Number(data.amount)<=10000000) fields.amount.value = data.amount;
+  const parsed = value => /^\d{1,3}$/.test(value) && Number(value)>0 ? value : '';
+  const knownLessons = parsed(data.lessons);
+  const a = parsed(data.lessonsA);
+  const b = parsed(data.lessonsB);
+  const quantity = knownLessons || (!a && !b ? '10' : '');
+  fields.packageOption.value = packages.includes(quantity) ? quantity : '';
+  fields.lessonsA.value = a;
+  fields.lessonsB.value = b;
+  fields.service.value = quantity ? quantity+' aulas' : '';
+  fields.notes.value = [
+    data.process && 'Processo DETRAN: '+data.process,
+    a && 'Aulas de moto: '+a,
+    b && 'Aulas de carro: '+b,
+    !knownLessons && !a && !b && 'Quantidade não informada: aplicado o padrão de 10 aulas.',
+    !data.date && 'Data da ficha não legível. Conferir a data de matrícula.',
+    data.notes
+  ].filter(Boolean).join('\n').slice(0,3000);
+  updatePackageFields();
+  $('formError').textContent = 'Confira os dados lidos e salve a ficha. Campos ilegíveis podem ficar em branco quando opcionais.';
+}
+
+photoInput.onchange = async () => {
+  const file = photoInput.files?.[0];
+  if (!file) return;
+  photoButton.disabled = true;
+  $('add').disabled = true;
+  photoButton.textContent = 'Lendo ficha…';
+  try {
+    const image = await preparePhoto(file);
+    const data = await request('/api/alunos/foto',{method:'POST',headers:{'Content-Type':'image/jpeg'},body:image});
+    fillFromPhoto(data);
+  } catch (error) {
+    window.alert(error.message);
+  } finally {
+    photoInput.value = '';
+    photoButton.disabled = false;
+    $('add').disabled = false;
+    photoButton.textContent = 'Cadastrar por foto';
+  }
+};
+
 options(fields.mode,'Selecione',modes);
 options(fields.packageOption,'Selecione',packages);
 selectTab('overview');
 load();
+
 
 
