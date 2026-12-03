@@ -394,32 +394,46 @@ function printRecycling() {
 
 const photoButton = node('button','Cadastrar por foto','secondary');
 photoButton.type = 'button';
-const photoInput = node('input');
-photoInput.type = 'file';
-photoInput.accept = 'image/*';
-photoInput.hidden = true;
-$('add').before(photoButton,photoInput);
-photoButton.onclick = () => photoInput.click();
-
-async function preparePhoto(file) {
-  if (file.size > 30_000_000) throw new Error('Escolha uma imagem de até 30 MB.');
-  let bitmap;
-  try { bitmap = await createImageBitmap(file); }
-  catch { throw new Error('Não foi possível abrir a imagem. Envie uma foto JPG ou PNG.'); }
-  try {
-    const canvas = document.createElement('canvas');
-    const ratio = Math.min(1,2400/Math.max(bitmap.width,bitmap.height));
-    canvas.width = Math.max(1,Math.round(bitmap.width*ratio));
-    canvas.height = Math.max(1,Math.round(bitmap.height*ratio));
-    const context = canvas.getContext('2d',{alpha:false});
-    context.fillStyle = 'white';
-    context.fillRect(0,0,canvas.width,canvas.height);
-    context.drawImage(bitmap,0,0,canvas.width,canvas.height);
-    const jpeg = await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.9));
-    if (!jpeg || jpeg.size > 5_000_000) throw new Error('A foto ficou grande demais para leitura.');
-    return jpeg;
-  } finally { bitmap.close(); }
+const uploadDialog = node('dialog');
+const uploadForm = node('form');
+const uploadHead = node('div',undefined,'modal-head');
+const uploadHeading = node('h2','Cadastrar por foto');
+uploadHeading.id = 'uploadStudentHeading';
+uploadDialog.setAttribute('aria-labelledby',uploadHeading.id);
+uploadHead.append(uploadHeading);
+const uploadBody = node('div',undefined,'modal-body');
+const documentInputs = {};
+for (const [key,title] of [['detran','1. Taxa do DETRAN'],['student','2. Ficha do aluno e pagamentos']]) {
+  const label = node('label',title);
+  const input = node('input');
+  input.name = key;
+  input.type = 'file';
+  input.accept = '.jpg,.jpeg,.pdf,image/jpeg,application/pdf';
+  input.required = true;
+  label.append(input);
+  uploadBody.append(label);
+  documentInputs[key] = input;
 }
+const uploadStatus = node('p','JPG ou PDF, até 5 MB por arquivo.');
+uploadStatus.setAttribute('role','status');
+uploadBody.append(uploadStatus);
+const uploadFooter = node('footer');
+const cancelUpload = node('button','Cancelar','secondary');
+cancelUpload.type = 'button';
+cancelUpload.onclick = () => uploadDialog.close();
+const submitUpload = node('button','Ler documentos','primary');
+submitUpload.type = 'submit';
+uploadFooter.append(cancelUpload,submitUpload);
+uploadForm.append(uploadHead,uploadBody,uploadFooter);
+uploadDialog.append(uploadForm);
+document.body.append(uploadDialog);
+$('add').before(photoButton);
+photoButton.onclick = () => {
+  uploadForm.reset();
+  uploadStatus.textContent = 'JPG ou PDF, até 5 MB por arquivo. Os documentos serão enviados à API da OpenAI para leitura.';
+  uploadDialog.showModal();
+};
+uploadDialog.addEventListener('cancel',event=>{ if (submitUpload.disabled) event.preventDefault(); });
 
 function fillFromPhoto(data) {
   const cpfDigits = String(data.cpf || '').replace(/\D/g,'');
@@ -457,23 +471,31 @@ function fillFromPhoto(data) {
   $('formError').textContent = 'Confira os dados lidos e salve a ficha. Campos ilegíveis podem ficar em branco quando opcionais.';
 }
 
-photoInput.onchange = async () => {
-  const file = photoInput.files?.[0];
-  if (!file) return;
-  photoButton.disabled = true;
-  $('add').disabled = true;
-  photoButton.textContent = 'Lendo ficha…';
+uploadForm.onsubmit = async event => {
+  event.preventDefault();
+  if (submitUpload.disabled) return;
+  const payload = new FormData();
+  for (const [key,input] of Object.entries(documentInputs)) {
+    const file = input.files?.[0];
+    if (!file?.size || !/\.(jpg|jpeg|pdf)$/i.test(file.name) || file.size > 5_000_000) {
+      uploadStatus.textContent = 'Selecione dois arquivos JPG ou PDF de até 5 MB cada.';
+      return;
+    }
+    payload.append(key,file);
+  }
+  submitUpload.disabled = cancelUpload.disabled = true;
+  for (const input of Object.values(documentInputs)) input.disabled = true;
+  uploadStatus.textContent = 'Lendo os dois documentos…';
   try {
-    const image = await preparePhoto(file);
-    const data = await request('/api/alunos/foto',{method:'POST',headers:{'Content-Type':'image/jpeg'},body:image});
+    const data = await request('/api/alunos/foto',{method:'POST',body:payload});
+    if (!data.name?.trim()) throw new Error(data.notes || 'O nome não foi identificado. Confira e reenvie os documentos.');
     fillFromPhoto(data);
+    uploadDialog.close();
   } catch (error) {
-    window.alert(error.message);
+    uploadStatus.textContent = error.message;
   } finally {
-    photoInput.value = '';
-    photoButton.disabled = false;
-    $('add').disabled = false;
-    photoButton.textContent = 'Cadastrar por foto';
+    submitUpload.disabled = cancelUpload.disabled = false;
+    for (const input of Object.values(documentInputs)) input.disabled = false;
   }
 };
 
@@ -481,6 +503,7 @@ options(fields.mode,'Selecione',modes);
 options(fields.packageOption,'Selecione',packages);
 selectTab('overview');
 load();
+
 
 
 
