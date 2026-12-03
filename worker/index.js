@@ -28,14 +28,14 @@ async function api(request, env, owner, path) {
     if (typeof input[field] !== 'string' || input[field].length > max) return response({error:'Confira o preenchimento dos campos.'}, 400);
     record[field] = input[field].trim();
   }
-  const optionalFields = {address:350,mode:30,packageOption:2,gearbox:22,lessonsA:3,lessonsB:3,minutesA:3,minutesB:3,subtotalA:16,otherAmount:16,examVehicle:90,contractMode:6,vehicle:25,payType:10,cashMethod:8,entry:16,installments:2,parcel:16,paymentDetails:160,recyclingContract:16000};
+  const optionalFields = {address:350,mode:30,packageOption:2,gearbox:22,lessonsA:3,lessonsB:3,minutesA:3,minutesB:3,subtotalA:16,otherAmount:16,examVehicle:90,contractMode:6,vehicle:25,payType:10,cashMethod:8,entry:16,installments:2,parcel:16,paymentDetails:160,recyclingContract:16000,recordType:10,cnh:20,recyclingProcess:50,recyclingMode:40,recyclingProvider:180,recyclingSchedule:200,recyclingScope:1000,recyclingFees:350};
   for (const [field,max] of Object.entries(optionalFields)) {
     const value = input[field] ?? '';
     if (typeof value !== 'string' || value.length > max) return response({error:'Confira os campos do contrato.'},400);
     record[field] = value.trim();
   }
   const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
-  if (!record.name || !categories.includes(record.category) || !stages.includes(record.stage) || !validDate(record.date) ||
+  if (!record.name || !(categories.includes(record.category) || (record.recordType === 'reciclagem' && record.category === '')) || !stages.includes(record.stage) || !validDate(record.date) ||
       (record.signedOn && (!validDate(record.signedOn) || !record.contract)) ||
       (record.amount && (!/^\d+(\.\d{1,2})?$/.test(record.amount) || Number(record.amount) > 10000000))) {
     return response({error:'Confira nome, categoria, etapa, datas e valor.'}, 400);
@@ -73,4 +73,5 @@ export default {
     }});
   }
 };
+
 
