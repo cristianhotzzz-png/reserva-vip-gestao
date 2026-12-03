@@ -32,8 +32,9 @@ function normalize(text) {
 }
 
 function render() {
-  const signed = students.filter(row => row.signedOn).length;
-  const stats = [['Alunos cadastrados',students.length],['Contratos assinados',signed],['Contratos pendentes',students.length-signed]];
+  const regular = students.filter(row => row.recordType !== 'reciclagem');
+  const signed = regular.filter(row => row.signedOn).length;
+  const stats = [['Alunos cadastrados',regular.length],['Contratos assinados',signed],['Contratos pendentes',regular.length-signed]];
   $('stats').replaceChildren(...stats.map(([label,value]) => {
     const card = node('div',undefined,'stat');
     card.append(node('span',label),node('strong',loading || loadError ? '—' : String(value)));
@@ -43,12 +44,14 @@ function render() {
   const query = normalize($('search').value.trim());
   const digits = query.replace(/\D/g,'');
   const chosen = $('filter').value;
-  const rows = students.filter(row =>
+  const isRecycling = tab === 'recycling';
+  const available = students.filter(row => isRecycling ? row.recordType === 'reciclagem' || row.recyclingContract : row.recordType !== 'reciclagem');
+  const rows = available.filter(row =>
     (!chosen || chosen === contractState(row)) &&
     (!query || normalize([row.name,row.cpf,row.phone].join(' ')).includes(query) ||
     (digits && !/[a-z]/.test(query) && [row.cpf,row.phone].some(value => value.replace(/\D/g,'').includes(digits))))
   );
-  const headers = contracts ? ['Aluno','Categoria','Situação','Assinado em','Ação'] : ['Aluno','Categoria','Matrícula','Ação'];
+  const headers = isRecycling ? ['Condutor','CNH','Cadastro','Ação'] : contracts ? ['Aluno','Categoria','Situação','Assinado em','Ação'] : ['Aluno','Categoria','Matrícula','Ação'];
   const headings = node('tr');
   for (const label of headers) headings.append(node('th',label));
   $('columns').replaceChildren(headings);
@@ -59,10 +62,10 @@ function render() {
     const badge = node('td');
     badge.append(node('span',status,'pill'+(['Assinado','Concluído'].includes(status) ? ' done' : '')));
     const action = node('td');
-    const button = node('button',contracts ? 'Ver contrato' : 'Abrir ficha','secondary');
-    button.addEventListener('click',() => open(row,contracts ? 'contract' : 'record'));
+    const button = node('button',isRecycling || contracts ? 'Ver contrato' : 'Abrir ficha','secondary');
+    button.addEventListener('click',() => row.recordType === 'reciclagem' ? openRecyclingRecord(row) : open(row,contracts || isRecycling ? 'contract' : 'record'));
     action.append(button);
-    tr.append(node('td',row.name),node('td',row.category),...(contracts ? [badge] : []),node('td',localDate(contracts ? row.signedOn : row.date)),action);
+    tr.append(node('td',row.name),node('td',isRecycling ? row.cnh || '—' : row.category),...(contracts ? [badge] : []),node('td',localDate(contracts ? row.signedOn : row.date)),action);
     return tr;
   }));
   $('empty').hidden = Boolean(rows.length) && !loadError;
@@ -73,7 +76,7 @@ function render() {
     retry.onclick = load;
     $('empty').append(node('p',loadError),retry);
   } else if (!rows.length) {
-    $('empty').append(node('strong',students.length ? 'Nenhum resultado' : 'Nenhum aluno cadastrado'),node('p',students.length ? 'Ajuste a busca ou o filtro.' : 'Use Novo aluno para fazer a primeira matrícula.'));
+    $('empty').append(node('strong',available.length ? 'Nenhum resultado' : 'Nenhum aluno cadastrado'),node('p',available.length ? 'Ajuste a busca ou o filtro.' : isRecycling ? 'Clique em Novo condutor para iniciar.' : 'Use Novo aluno para fazer a primeira matrícula.'));
   }
 }
 
@@ -82,11 +85,14 @@ function selectTab(next) {
   const info = {
     overview:['Visão geral','Acompanhe as matrículas e os contratos da Reserva VIP.'],
     students:['Alunos','Consulte e atualize as fichas de matrícula.'],
+    recycling:['Reciclagem','Cadastre condutores e emita contratos de reciclagem.'],
     contracts:['Contratos','Prepare contratos individuais e acompanhe as assinaturas.']
   };
   $('pageTitle').textContent = info[tab][0];
   $('subtitle').textContent = info[tab][1];
-  $('tableTitle').textContent = tab === 'contracts' ? 'Contratos por aluno' : 'Alunos';
+  $('add').textContent = tab === 'recycling' ? '＋ Novo condutor' : '＋ Novo aluno';
+  photoButton.hidden = tab === 'recycling';
+  $('tableTitle').textContent = tab === 'recycling' ? 'Condutores cadastrados' : tab === 'contracts' ? 'Contratos por aluno' : 'Alunos';
   $('stats').hidden = tab !== 'overview';
   $('filter').hidden = tab !== 'contracts';
   options($('filter'),'Todas as situações',contractStates);
@@ -259,7 +265,7 @@ $('print').onclick = () => {
 };
 $('editor').addEventListener('cancel', event => { if (saving) event.preventDefault(); });
 $('close').onclick = () => $('editor').close();
-$('add').onclick = () => open(null,'record');
+$('add').onclick = () => tab === 'recycling' ? openRecyclingRecord() : open(null,'record');
 const backupButton = node('button','Baixar backup','secondary');
 backupButton.type = 'button';
 $('add').before(backupButton);
@@ -438,8 +444,8 @@ uploadDialog.addEventListener('cancel',event=>{ if (submitUpload.disabled) event
 function fillFromPhoto(data) {
   const cpfDigits = String(data.cpf || '').replace(/\D/g,'');
   const normalized = name => (name || '').normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
-  if (students.some(row=>(cpfDigits.length===11 && row.cpf?.replace(/\D/g,'')===cpfDigits) ||
-      (data.name && normalized(row.name)===normalized(data.name)))) {
+  if (students.some(row=>row.recordType !== 'reciclagem' && ((cpfDigits.length===11 && row.cpf?.replace(/\D/g,'')===cpfDigits) ||
+      (data.name && normalized(row.name)===normalized(data.name))))) {
     throw new Error('Já existe uma ficha com esse nome ou CPF. Abra o cadastro existente para conferir.');
   }
   open(null,'record');
@@ -499,10 +505,134 @@ uploadForm.onsubmit = async event => {
   }
 };
 
+
+const recyclingTab = node('button','Reciclagem','nav');
+recyclingTab.type = 'button';
+recyclingTab.dataset.tab = 'recycling';
+document.querySelector('[data-tab="contracts"]').after(recyclingTab);
+recyclingTab.onclick = () => selectTab('recycling');
+
+const rvDialog = node('dialog');
+const rvForm = node('form');
+const rvHead = node('div',undefined,'modal-head');
+const rvHeading = node('h2','Cadastro de reciclagem');
+rvHeading.id = 'recyclingRecordHeading';
+rvDialog.setAttribute('aria-labelledby',rvHeading.id);
+rvHead.append(rvHeading);
+const rvBody = node('div',undefined,'modal-body');
+const rvFields = {};
+const rvDefinitions = [
+  ['name','Nome completo',180],['cpf','CPF',20],['cnh','Número da CNH',20],['phone','WhatsApp',30],
+  ['address','Endereço completo',350],['recyclingProcess','Processo DETRAN (se houver)',50],
+  ['date','Data do cadastro',10,'date'],['recyclingMode','Modalidade',40],
+  ['recyclingProvider','Prestador autorizado do curso',180],['recyclingSchedule','Período e local ou plataforma',200],
+  ['recyclingScope','Serviços incluídos no contrato',1000],['amount','Valor contratado com o CFC (R$)',16,'number'],
+  ['payment','Forma de pagamento e vencimentos',350],['recyclingFees','Taxas ou despesas pagas à parte',350],
+  ['recyclingContract','Texto do contrato',16000,'textarea']
+];
+for (const [key,title,max,type] of rvDefinitions) {
+  const label = node('label',title);
+  const input = node(type === 'textarea' ? 'textarea' : key === 'recyclingMode' ? 'select' : 'input');
+  input.name = key;
+  if (input.tagName === 'SELECT') options(input,'Selecione',['Presencial','EaD']);
+  else {
+    input.maxLength = max;
+    if (type === 'textarea') input.rows = 12;
+    else input.type = type || 'text';
+  }
+  if (key === 'amount') { input.min = '0'; input.max = '10000000'; input.step = '0.01'; }
+  if (['name','date'].includes(key)) input.required = true;
+  rvFields[key] = input;
+  label.append(input);
+  rvBody.append(label);
+}
+const rvStatus = node('p');
+rvStatus.setAttribute('role','status');
+rvBody.append(rvStatus);
+const rvFooter = node('footer');
+const rvGenerate = node('button','Gerar contrato','secondary');
+const rvPrint = node('button','Imprimir / PDF','secondary');
+const rvClose = node('button','Fechar','secondary');
+const rvSave = node('button','Salvar','primary');
+for (const button of [rvGenerate,rvPrint,rvClose]) button.type = 'button';
+rvSave.type = 'submit';
+rvClose.onclick = () => rvDialog.close();
+rvFooter.append(rvClose,rvGenerate,rvPrint,rvSave);
+rvForm.append(rvHead,rvBody,rvFooter);
+rvDialog.append(rvForm);
+document.body.append(rvDialog);
+let rvCurrent;
+
+function openRecyclingRecord(row) {
+  rvCurrent = row || {id:crypto.randomUUID(),revision:0};
+  rvForm.reset();
+  for (const [key,input] of Object.entries(rvFields)) input.value = rvCurrent[key] || '';
+  if (!row) rvFields.date.value = today();
+  rvStatus.textContent = '';
+  rvDialog.showModal();
+}
+
+function recyclingData() {
+  return Object.fromEntries([...new FormData(rvForm)].map(([key,value])=>[key,value.trim()]));
+}
+
+rvGenerate.onclick = () => {
+  if (!rvForm.reportValidity()) return;
+  const v = recyclingData();
+  if (['name','cpf','cnh','address','recyclingMode','recyclingProvider','recyclingSchedule','recyclingScope','amount','payment'].some(key=>!v[key])) {
+    rvStatus.textContent = 'Complete a identificação, os dados do curso, o valor e a forma de pagamento para gerar o contrato.';
+    return;
+  }
+  if (v.recyclingContract && !confirm('Substituir o texto atual do contrato?')) return;
+  const amount = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(v.amount));
+  rvFields.recyclingContract.value = [
+    'CONTRATO DE PRESTAÇÃO DE SERVIÇOS — CURSO DE RECICLAGEM PARA CONDUTORES INFRATORES',
+    'CONTRATADA: AUTO ESCOLA RESERVA VIP LTDA · CNPJ 65.081.277/0001-31\nAv. Coronel Rogério Borba, 1297, Sala 2, Centro, Reserva–PR · WhatsApp (42) 99923-0294.',
+    'CONTRATANTE: '+v.name+' · CPF '+v.cpf+' · CNH '+v.cnh+'\nEndereço: '+v.address+(v.phone ? '\nWhatsApp: '+v.phone : '')+(v.recyclingProcess ? '\nProcesso DETRAN: '+v.recyclingProcess : ''),
+    '1. OBJETO\nServiços incluídos: '+v.recyclingScope+'.\nModalidade: '+v.recyclingMode+'. Prestador autorizado do curso: '+v.recyclingProvider+'.\nPeríodo e local ou plataforma: '+v.recyclingSchedule+'.\nA execução e o registro do curso, a carga horária, a frequência e a avaliação seguem a regulamentação aplicável e as orientações do órgão de trânsito. Se houver prestador externo, a autoescola informará ao condutor quem executa cada etapa, preservadas as responsabilidades legais.',
+    '2. PREÇO E PAGAMENTO\nTotal contratado com a autoescola: '+amount+'.\nPagamento e vencimentos: '+v.payment+'.\nTaxas e despesas à parte: '+(v.recyclingFees || 'quando aplicáveis, devem ser informadas previamente e pagas ao órgão ou prestador responsável')+'. Serviços adicionais dependem de orçamento e aceite prévio.',
+    '3. OBRIGAÇÕES DA AUTOESCOLA\nExecutar os serviços descritos, comunicar alterações de agenda, orientar sobre documentação e etapas oficiais e fornecer comprovantes de pagamento e de serviços prestados. Se houver cancelamento por responsabilidade da autoescola, oferecer remarcação sem custo ou a restituição cabível, conforme os direitos do consumidor.',
+    '4. OBRIGAÇÕES DO CONDUTOR\nFornecer documentos e informações corretas, manter os contatos atualizados, cumprir frequência, horários e avaliações exigidos e avisar impedimentos pelo canal da autoescola. O contrato não garante aprovação, conclusão em data fixa por ato do órgão de trânsito, regularização da CNH ou liberação para dirigir. O condutor deverá observar as restrições aplicáveis até a liberação oficial.',
+    '5. REMARCAÇÃO, CANCELAMENTO E DEVOLUÇÃO\nPedidos serão recebidos pelo WhatsApp da autoescola. A escola informará a situação do serviço e, quando houver cancelamento, apresentará demonstrativo de valores pagos, serviços efetivamente executados e devolução cabível. Em contratação fora do estabelecimento, aplica-se o direito legal de arrependimento em sete dias e a restituição integral na hipótese legal.',
+    '6. DADOS PESSOAIS\nOs dados serão usados para cadastro, execução do serviço, comunicação, comprovação de pagamentos e cumprimento de obrigações legais. O compartilhamento com prestadores e órgãos de trânsito será limitado ao necessário para essas finalidades. O condutor pode solicitar informações pelo canal de atendimento.',
+    '7. VIA E ASSINATURAS\nO condutor receberá uma via deste contrato. As partes podem assinar fisicamente ou por meio eletrônico que permita verificar autoria e integridade.',
+    'Reserva–PR, ____ de __________________ de ______.\n\nCondutor: ________________________________________\n\nRepresentante da Autoescola Reserva VIP: ________________________________________'
+  ].join('\n\n');
+  rvStatus.textContent = 'Contrato gerado. Confira o texto e clique em Salvar.';
+};
+
+rvPrint.onclick = () => {
+  const contract = rvFields.recyclingContract.value.trim();
+  if (!contract) { rvStatus.textContent = 'Gere o contrato antes de imprimir.'; return; }
+  $('paper').textContent = contract;
+  window.print();
+};
+
+rvDialog.addEventListener('cancel',event=>{ if (rvSave.disabled) event.preventDefault(); });
+rvForm.onsubmit = async event => {
+  event.preventDefault();
+  if (rvSave.disabled) return;
+  const record = recyclingData();
+  const payload = {...rvCurrent,category:'',stage:'Matrícula',service:'',notes:'',contract:'',signedOn:'',...record,recordType:'reciclagem'};
+  const controls = rvForm.querySelectorAll('button,input,select,textarea');
+  for (const control of controls) control.disabled = true;
+  try {
+    const saved = await request('/api/alunos/'+rvCurrent.id,{
+      method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
+    });
+    rvCurrent = saved;
+    students = [saved,...students.filter(row=>row.id!==saved.id)];
+    rvStatus.textContent = 'Cadastro e contrato salvos.';
+    render();
+  } catch (error) { rvStatus.textContent = error.message; }
+  finally { for (const control of controls) control.disabled = false; }
+};
+
 options(fields.mode,'Selecione',modes);
 options(fields.packageOption,'Selecione',packages);
 selectTab('overview');
 load();
+
 
 
 
