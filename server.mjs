@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {readFile} from 'node:fs/promises';
 import {Readable} from 'node:stream';
 import worker from './dist/server/index.js';
 
@@ -38,7 +39,7 @@ function database(token) {
         async run(){
           const insert=sql.startsWith('INSERT');
           const [record,,id,revision]=args;
-          const query=insert ? table+'?on_conflict=user_id,id' : table+'?id=eq.'+encodeURIComponent(id)+'&revision=eq.'+revision;
+          const query=insert ? table+'?on_conflict=user_id,scope,id' : table+'?id=eq.'+encodeURIComponent(id)+'&revision=eq.'+revision;
           const body=insert
             ? {id:args[1],record:JSON.parse(args[2])}
             : {record:JSON.parse(record),revision:revision+1,updated_at:new Date().toISOString()};
@@ -137,11 +138,13 @@ const cashDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.tes
 
 async function cashRoute(request, token, authenticated) {
   if (!authenticated) return cashJson({error:'Entre no painel para acessar o caixa.'},401);
-  const table = '/rest/v1/cash_entries';
+  const scope = new URL(request.url).searchParams.get('scope') || 'empresa';
+  if (!['empresa','pessoal'].includes(scope)) return cashJson({error:'Caixa inválido.'},400);
+  const table = '/rest/v1/cash_journal';
   if (request.method === 'GET') {
     const rows = [];
     for (let offset=0;;offset+=500) {
-      const reply=await supabase(table+'?select=id,entry_date,description,kind,status,cents,settled_on&order=entry_date.asc,id.asc&limit=500&offset='+offset,{},token);
+      const reply=await supabase(table+'?scope=eq.'+scope+'&select=precision,id,entry_date,description,kind,status,cents,settled_on&order=entry_date.asc,id.asc&limit=500&offset='+offset,{},token);
       if (!reply.ok) return cashJson({error:'Não foi possível consultar o caixa.'},502);
       const batch=await reply.json();
       rows.push(...batch);
@@ -156,19 +159,28 @@ async function cashRoute(request, token, authenticated) {
     if (raw.length>4000) return cashJson({error:'Lançamento muito longo.'},413);
     data=JSON.parse(raw);
   } catch { return cashJson({error:'Lançamento inválido.'},400); }
+  if (data?.action==='adjust') {
+    if (!Number.isSafeInteger(data.expected) || !Number.isSafeInteger(data.target) ||
+        Math.abs(data.target)>100000000000 || typeof data.reason!=='string' || !data.reason.trim() || data.reason.length>180)
+      return cashJson({error:'Informe o saldo e o motivo do ajuste.'},400);
+    const reply=await supabase('/rest/v1/rpc/cash_adjust',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({p_scope:scope,p_id:data.id,p_expected:data.expected,p_target:data.target,p_reason:data.reason})},token);
+    return reply.ok ? cashJson({ok:true}) : cashJson({error:'Não foi possível ajustar. Atualize o saldo e confira o valor.'},409);
+  }
   const entry = {
+    scope,precision:data?.precision || 'dia',
     id:data?.id,entry_date:data?.entry_date,description:typeof data?.description==='string'?data.description.trim():'',
     kind:data?.kind,status:data?.status,cents:data?.cents,settled_on:data?.settled_on || null
   };
   if (typeof entry.id!=='string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(entry.id) ||
       !cashDate(entry.entry_date) || !entry.description || entry.description.length>220 ||
-      !['entrada','saida','abertura'].includes(entry.kind) || !['confirmado','previsto'].includes(entry.status) ||
+      !['dia','mes','pendente','orcamento'].includes(entry.precision) || !['entrada','saida'].includes(entry.kind) || !['confirmado','previsto'].includes(entry.status) ||
       !Number.isSafeInteger(entry.cents) || entry.cents<1 || entry.cents>100000000000 ||
       (entry.status==='confirmado' ? !cashDate(entry.settled_on) : entry.settled_on!==null) ||
       (entry.kind==='abertura' && entry.status!=='confirmado')) {
     return cashJson({error:'Confira data, descrição, valor e situação.'},400);
   }
-  const reply=await supabase(table+'?on_conflict=user_id,id',{
+  const reply=await supabase(table+'?on_conflict=user_id,scope,id',{
     method:'POST',headers:{'Content-Type':'application/json',Prefer:'resolution=merge-duplicates,return=minimal'},
     body:JSON.stringify(entry)
   },token);
@@ -177,6 +189,7 @@ async function cashRoute(request, token, authenticated) {
 
 async function route(request) {
   const path=new URL(request.url).pathname;
+  if(path==='/reserva-vip.jpg') return new Response(await readFile(new URL('./reserva-vip.jpg',import.meta.url)),{headers:{'Content-Type':'image/jpeg','Cache-Control':'public, max-age=3600'}});
   if(path==='/healthz') return new Response('ok');
   if(request.method==='POST' && ['/login','/logout'].includes(path) && request.headers.get('Origin')!==origin) return new Response('Origem inválida.',{status:403});
   if(path==='/logout' && request.method==='POST') return new Response(null,{status:303,headers:{Location:'/login','Set-Cookie':cookie('',0)}});
@@ -222,6 +235,7 @@ http.createServer(async (incoming,outgoing)=>{
     outgoing.end('Serviço temporariamente indisponível.');
   }
 }).listen(process.env.PORT || 3000,'0.0.0.0');
+
 
 
 
