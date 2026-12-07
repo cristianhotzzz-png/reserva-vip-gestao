@@ -39,7 +39,7 @@ function database(token) {
         async run(){
           const insert=sql.startsWith('INSERT');
           const [record,,id,revision]=args;
-          const query=insert ? table+'?on_conflict=user_id,scope,id' : table+'?id=eq.'+encodeURIComponent(id)+'&revision=eq.'+revision;
+          const query=insert ? table+'?on_conflict=user_id,id' : table+'?id=eq.'+encodeURIComponent(id)+'&revision=eq.'+revision;
           const body=insert
             ? {id:args[1],record:JSON.parse(args[2])}
             : {record:JSON.parse(record),revision:revision+1,updated_at:new Date().toISOString()};
@@ -237,8 +237,3 @@ http.createServer(async (incoming,outgoing)=>{
     outgoing.end('Serviço temporariamente indisponível.');
   }
 }).listen(process.env.PORT || 3000,'0.0.0.0');
-
-
-
-
-
