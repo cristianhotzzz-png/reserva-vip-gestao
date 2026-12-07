@@ -1068,13 +1068,19 @@ cardValue.type='number';cardValue.step='0.01';cardValue.min='0.01';cardValue.max
 const cardLabel=node('label','Valor líquido que a autoescola quer receber (R$)');
 cardLabel.append(cardValue);
 const installments=node('select');
-const termLabel=node('label','Parcelas no crédito');
+const termLabel=node('label','Modalidade e parcelas · Rede Laranjinha Mastercard');
 termLabel.append(installments);
-for(let n=1;n<=12;n++) installments.add(new Option(n+'x',String(n)));
+installments.add(new Option('Crédito à vista','1'));
+for(let n=2;n<=21;n++) installments.add(new Option('Crédito em '+n+'x',String(n)));
+installments.add(new Option('Débito','debito'));
+installments.add(new Option('Crédito pré-pago','pre'));
+installments.add(new Option('Voucher bandeirado','voucher'));
+installments.add(new Option('Crediário','crediario'));
+installments.add(new Option('Parcelado com juros do emissor','emissor'));
 const cardResult=node('p');cardResult.setAttribute('aria-live','polite');
 cardBody.append(cardLabel,termLabel,cardResult);
 // Percentual total descontado da venda, em pontos-base, por número de parcelas.
-const cardRates=Object.freeze({});
+const cardRates=Object.freeze({1:294,2:429,3:496,4:563,5:630,6:697,7:764,8:831,9:898,10:965,11:1032,12:1099,13:1166,14:1233,15:1300,16:1367,17:1434,18:1501,19:1568,20:1635,21:1702,debito:104,pre:164,voucher:429,crediario:329,emissor:164});
 function calculateCard() {
   const rate=cardRates[installments.value];
   if(!Number.isInteger(rate) || rate<0 || rate>=10000) {
@@ -1084,9 +1090,12 @@ function calculateCard() {
   const net=Math.round(cardValue.valueAsNumber*100);
   if(!cardValue.validity.valid || !Number.isSafeInteger(net) || net<1) {cardResult.textContent='Informe o valor líquido desejado.';return}
   const gross=Math.ceil(net*10000/(10000-rate));
-  const parts=Number(installments.value),base=Math.floor(gross/parts),remainder=gross%parts;
+  const parts=Number(installments.value)||1,base=Math.floor(gross/parts),remainder=gross%parts;
   const split=remainder ? remainder+'x de '+cashMoney(base+1)+' e '+(parts-remainder)+'x de '+cashMoney(base) : parts+'x de '+cashMoney(base);
-  cardResult.textContent='Cobrar '+cashMoney(gross)+' no cartão · '+split+'.';
+  const mode=installments.value;
+  const prazo=mode==='emissor'?'31 dias':['pre','crediario'].includes(mode)?'2 dias úteis':'1 dia útil';
+  const taxa=(rate/100).toLocaleString('pt-BR',{minimumFractionDigits:2})+'%';
+  cardResult.textContent='Cobrar '+cashMoney(gross)+(Number(mode)>1?' · '+split:'')+'. Taxa de '+taxa+' · Recebimento em '+prazo+'.'+(mode==='emissor'||mode==='crediario'?' Encargos do aluno devem ser conferidos no terminal.':'');
 }
 cardValue.oninput=installments.onchange=calculateCard;
 calculateCard();
