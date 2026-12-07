@@ -7,3 +7,8 @@
 .cash-in,.cash-out,.cash-due-in,.cash-due-out{font-weight:700}.cash-in{color:#12673a}.cash-out{color:#ad2535}.cash-due-in{color:#155ab0}.cash-due-out{color:#775600;background:#fff0aa;border-radius:4px;padding:2px 5px}
 .cash-switch{display:inline-flex;align-items:center;gap:6px;margin:3px 6px;border:0;background:transparent;color:#38483e;font-size:.8rem}.cash-switch:before{content:'';width:34px;height:20px;border-radius:12px;background:radial-gradient(circle at 10px 10px,white 7px,transparent 8px),#818a84}.cash-switch[aria-checked=true]:before{background:radial-gradient(circle at 24px 10px,white 7px,transparent 8px),#168448}.cash-controls{display:flex;flex-wrap:wrap;gap:8px}.cash-note{color:#4f6156}.cash-budgets li{margin:.4rem 0}
 @media(max-width:760px){.brand img{height:56px;width:150px}.cash-chart{padding:10px}}
+
+.cash-ledger :is(th,td):last-child{position:sticky;right:0;background:#fff;box-shadow:-1px 0 var(--line)}
+.cash-ledger th:last-child{background:#f7f9fc}
+@media(max-width:620px){.cash-ledger td:last-child{white-space:normal;padding:6px 8px}.cash-ledger .cash-switch{white-space:nowrap;margin:3px 0}}
+

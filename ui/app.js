@@ -782,7 +782,7 @@ const cashStats = node('div',undefined,'stats');
 const cashNote = node('p');
 const cashStatus = node('p');
 cashStatus.setAttribute('role','status');
-const cashWrap = node('div',undefined,'panel table-wrap');
+const cashWrap = node('div',undefined,'panel table-wrap cash-ledger');
 const cashTable = node('table');
 const cashHead = node('thead');
 const cashHeadRow = node('tr');
@@ -886,10 +886,27 @@ function drawCash(){
     const tr=node('tr'),action=node('td');
     if(['entrada','saida'].includes(r.kind)){
       const edit=node('button','Editar','secondary');edit.onclick=()=>openCashEntry(r); action.append(edit);
-      if(r.kind==='saida'){
-        const toggle=node('button',r.status==='confirmado'?'Pago':'Marcar pago','cash-switch');
-        toggle.setAttribute('role','switch');toggle.setAttribute('aria-label','Pago: '+r.description);toggle.setAttribute('aria-checked',String(r.status==='confirmado'));
-        toggle.onclick=async()=>{toggle.disabled=true;try{const paid=r.status!=='confirmado';await request(cashApi(),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...r,status:paid?'confirmado':'previsto',settled_on:paid?today():null})});await loadCash()}catch(e){cashStatus.textContent=e.message;toggle.disabled=false}};
+      if(r.kind==='saida' || tab==='cash'){
+        const incoming=r.kind==='entrada';
+        const confirmed=r.status==='confirmado';
+        const label=incoming?'Recebido':'Pago';
+        const toggle=node('button',confirmed?label:(incoming?'Marcar recebido':'Marcar pago'),'cash-switch');
+        toggle.type='button';
+        toggle.setAttribute('role','switch');
+        toggle.setAttribute('aria-label',label+': '+r.description);
+        toggle.setAttribute('aria-checked',String(confirmed));
+        toggle.onclick=async()=>{
+          toggle.disabled=true;
+          try {
+            await request(cashApi(),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+              ...r,status:confirmed?'previsto':'confirmado',settled_on:confirmed?null:today()
+            })});
+            await loadCash();
+          } catch(error) {
+            cashStatus.textContent=error.message;
+            toggle.disabled=false;
+          }
+        };
         action.append(toggle);
       }
     }
@@ -1010,6 +1027,7 @@ cashForm.onsubmit=async event=>{
 
 selectTab('overview');
 load();
+
 
 
 
