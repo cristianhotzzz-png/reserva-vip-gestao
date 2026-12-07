@@ -64,7 +64,10 @@ function render() {
     const action = node('td');
     const button = node('button',isRecycling || contracts ? 'Ver contrato' : 'Abrir ficha','secondary');
     button.addEventListener('click',() => row.recordType === 'reciclagem' ? openRecyclingRecord(row) : open(row,contracts || isRecycling ? 'contract' : 'record'));
-    action.append(button);
+    const fiscal = node('button','Preparar NFS-e','secondary');
+    fiscal.type = 'button';
+    fiscal.onclick = () => openNfDraft(row);
+    action.append(button,fiscal);
     tr.append(node('td',row.name),node('td',isRecycling ? row.cnh || '—' : row.category),...(contracts ? [badge] : []),node('td',localDate(contracts ? row.signedOn : row.date)),action);
     return tr;
   }));
@@ -630,8 +633,99 @@ rvForm.onsubmit = async event => {
 
 options(fields.mode,'Selecione',modes);
 options(fields.packageOption,'Selecione',packages);
+
+const nfDialog = node('dialog');
+const nfForm = node('form');
+const nfTitle = node('h2','Preparar NFS-e');
+nfTitle.id = 'nfDraftTitle';
+nfDialog.setAttribute('aria-labelledby',nfTitle.id);
+const nfHead = node('div',undefined,'modal-head');
+nfHead.append(nfTitle);
+const nfBody = node('div',undefined,'modal-body');
+nfBody.append(node('p','Confira os dados, copie os campos e conclua a emissão no portal.'));
+const nfFields = {};
+const nfRows = [
+  ['name','Nome do tomador','text',180],['cpf','CPF ou CNPJ do tomador','text',20],['address','Endereço do tomador','text',350],
+  ['date','Data de competência','date'],['service','Código de serviço nacional','text',6],['nbs','NBS','text',9],
+  ['description','Descrição do serviço','text',1000],['amount','Valor a faturar (R$)','number']
+];
+const nfStatus = node('p');
+nfStatus.setAttribute('role','status');
+async function copyNf(value) {
+  if (!value.trim()) { nfStatus.textContent = 'Preencha o campo antes de copiar.'; return; }
+  try {
+    await navigator.clipboard.writeText(value);
+    nfStatus.textContent = 'Copiado.';
+  } catch {
+    nfStatus.textContent = 'Não foi possível copiar automaticamente. Selecione o texto e copie manualmente.';
+  }
+}
+for (const [key,title,type,max] of nfRows) {
+  const label = node('label',title);
+  const input = node('input');
+  input.type = type;
+  if (max) input.maxLength = max;
+  if (key === 'amount') { input.min = '0.01'; input.step = '0.01'; }
+  if (['name','cpf','date','service','description','amount'].includes(key)) input.required = true;
+  const copy = node('button','Copiar','secondary');
+  copy.type = 'button';
+  copy.setAttribute('aria-label','Copiar '+title);
+  copy.onclick = () => copyNf(input.value);
+  label.append(input);
+  nfBody.append(label,copy);
+  nfFields[key] = input;
+}
+nfBody.append(nfStatus);
+const nfFooter = node('footer');
+const nfClose = node('button','Fechar','secondary');
+nfClose.type = 'button';
+nfClose.onclick = () => nfDialog.close();
+const nfCopy = node('button','Copiar todos os dados','secondary');
+nfCopy.type = 'submit';
+const nfPortal = node('a','Abrir Emissor Nacional','primary');
+nfPortal.href = 'https://www.nfse.gov.br/EmissorNacional/Login';
+nfPortal.target = '_blank';
+nfPortal.rel = 'noopener noreferrer';
+nfFooter.append(nfClose,nfCopy,nfPortal);
+nfForm.append(nfHead,nfBody,nfFooter);
+nfDialog.append(nfForm);
+document.body.append(nfDialog);
+
+function openNfDraft(row) {
+  nfForm.reset();
+  nfFields.name.value = row.name || '';
+  nfFields.cpf.value = row.cpf || '';
+  nfFields.address.value = row.address || '';
+  const knownService = row.recordType !== 'reciclagem' && row.category === 'AB' && row.packageOption === '10' && row.mode === 'Primeira habilitação';
+  if (knownService) {
+    nfFields.service.value = '080201';
+    nfFields.nbs.value = '122051900';
+  }
+  if (row.recordType === 'reciclagem') nfFields.description.value = 'Curso de reciclagem de condutores';
+  else if (['A','B','AB'].includes(row.category) && packages.includes(row.packageOption)) {
+    nfFields.description.value = 'CNH '+row.category+' - '+row.packageOption+' AULAS';
+  }
+  nfStatus.textContent = 'Informe a competência e o valor a faturar. Confirme o código do serviço conforme a operação.';
+  nfDialog.showModal();
+}
+
+nfForm.onsubmit = event => {
+  event.preventDefault();
+  const cpf = nfFields.cpf.value.replace(/\D/g,'');
+  const service = nfFields.service.value.trim();
+  const nbs = nfFields.nbs.value.trim();
+  if (![11,14].includes(cpf.length) || !/^\d{6}$/.test(service) || (nbs && !/^\d{9}$/.test(nbs))) {
+    nfStatus.textContent = 'Confira o CPF ou CNPJ, o código de serviço (6 dígitos) e o NBS (9 dígitos, quando informado).';
+    return;
+  }
+  const values = nfRows.map(([key,title])=>[title,nfFields[key].value.trim()]).filter(([,value])=>value);
+  copyNf(values.map(([title,value])=>title+': '+value).join('\n'));
+};
+
+
 selectTab('overview');
 load();
+
 
 
 
