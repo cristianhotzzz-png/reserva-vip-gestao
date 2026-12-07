@@ -51,7 +51,7 @@ function render() {
     (!query || normalize([row.name,row.cpf,row.phone].join(' ')).includes(query) ||
     (digits && !/[a-z]/.test(query) && [row.cpf,row.phone].some(value => value.replace(/\D/g,'').includes(digits))))
   );
-  const headers = isRecycling ? ['Condutor','CNH','Cadastro','Ação'] : contracts ? ['Aluno','Categoria','Situação','Assinado em','Ação'] : ['Aluno','Categoria','Matrícula','Ação'];
+  const headers = isRecycling ? ['Condutor','WhatsApp','Cadastro','Ação'] : contracts ? ['Aluno','Categoria','Situação','Assinado em','Ação'] : ['Aluno','Categoria','Matrícula','Ação'];
   const headings = node('tr');
   for (const label of headers) headings.append(node('th',label));
   $('columns').replaceChildren(headings);
@@ -68,7 +68,7 @@ function render() {
     fiscal.type = 'button';
     fiscal.onclick = () => openNfDraft(row);
     action.append(button,fiscal);
-    tr.append(node('td',row.name),node('td',isRecycling ? row.cnh || '—' : row.category),...(contracts ? [badge] : []),node('td',localDate(contracts ? row.signedOn : row.date)),action);
+    tr.append(node('td',row.name),node('td',isRecycling ? row.phone || '—' : row.category),...(contracts ? [badge] : []),node('td',localDate(contracts ? row.signedOn : row.date)),action);
     return tr;
   }));
   $('empty').hidden = Boolean(rows.length) && !loadError;
@@ -110,7 +110,7 @@ function selectTab(next) {
   $('pageTitle').textContent = info[tab][0];
   $('subtitle').textContent = info[tab][1];
   $('add').textContent = tab === 'recycling' ? '＋ Novo condutor' : '＋ Novo aluno';
-  photoButton.hidden = tab === 'recycling';
+  photoButton.hidden = false;
   $('tableTitle').textContent = tab === 'recycling' ? 'Condutores cadastrados' : tab === 'contracts' ? 'Contratos por aluno' : 'Alunos';
   $('stats').hidden = tab !== 'overview';
   $('filter').hidden = tab !== 'contracts';
@@ -323,9 +323,7 @@ const recyclingStatus = node('p');
 recyclingStatus.setAttribute('role','status');
 const recyclingFields = {};
 for (const [key,label] of Object.entries({
-  cnh:'Número da CNH', process:'Número do processo (se houver)', modality:'Modalidade ou prestador autorizado',
-  schedule:'Período e local ou plataforma', price:'Valor do serviço contratado (R$)', payment:'Forma de pagamento e vencimentos',
-  scope:'Serviço contratado com o CFC'
+  process:'Número do processo (se houver)', price:'Valor da reciclagem (R$)', payment:'Forma de pagamento e vencimentos'
 })) {
   const wrapper = node('label',label);
   const input = node('input');
@@ -364,26 +362,16 @@ function resetRecycling(row) {
 
 function generateRecycling() {
   if (!current?.revision || saving) return;
-  const {name,cpf,phone,address} = current;
+  const {name,cpf,phone} = current;
   const v = Object.fromEntries(Object.entries(recyclingFields).map(([key,input]) => [key,input.value.trim()]));
   const price = Number(v.price.replace(',','.'));
-  if (!name || !cpf || !address || !v.cnh || !v.modality || !v.schedule || !v.scope || !v.payment || !/^\d+(?:[.,]\d{1,2})?$/.test(v.price) || !Number.isFinite(price)) {
-    recyclingStatus.textContent = 'Confira nome, CPF e endereço na ficha. Preencha CNH, modalidade, período, serviço, valor e pagamento.';
+  if (!name || !cpf || !v.payment || !/^\d+(?:[.,]\d{1,2})?$/.test(v.price) || !Number.isFinite(price)) {
+    recyclingStatus.textContent = 'Confira nome, CPF, valor da reciclagem e pagamento.';
     return;
   }
   if (recyclingText.value.trim() && !confirm('Substituir o texto atual do contrato de reciclagem?')) return;
   const amount = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(price);
-  recyclingText.value = [
-    'CONTRATO DE PRESTAÇÃO DE SERVIÇOS — RECICLAGEM DE CONDUTORES INFRATORES',
-    'CFC: AUTO ESCOLA RESERVA VIP LTDA · CNPJ 65.081.277/0001-31\nAv. Coronel Rogério Borba, 1297, Sala 2, Centro, Reserva–PR · WhatsApp (42) 99923-0294',
-    'Condutor: '+name+' · CPF '+cpf+' · CNH '+v.cnh+'\nEndereço: '+address+(phone ? '\nWhatsApp: '+phone : '')+(v.process ? '\nProcesso: '+v.process : ''),
-    '1. OBJETO\nServiço contratado: '+v.scope+'.\nModalidade e prestador: '+v.modality+'.\nPeríodo e local ou plataforma: '+v.schedule+'.\nO curso, a frequência, a avaliação e os registros seguem as regras vigentes do órgão de trânsito. Quando houver prestador externo, o CFC responde pelos serviços próprios descritos neste instrumento.',
-    '2. PREÇO E PAGAMENTO\nValor do serviço do CFC: '+amount+'.\nPagamento: '+v.payment+'.\nTaxas do DETRAN e serviços de terceiros, quando aplicáveis, são informados separadamente e pagos diretamente ao respectivo prestador. Serviços extras dependem de autorização prévia.',
-    '3. OBRIGAÇÕES\nO CFC prestará o serviço contratado, informará as etapas e entregará comprovantes. O condutor apresentará documentos válidos e cumprirá prazos, frequência e avaliações exigidas. A aprovação, a regularização da CNH e a liberação para dirigir dependem do cumprimento dos requisitos e da decisão do órgão competente.',
-    '4. CANCELAMENTO E REMARCAÇÃO\nPedidos podem ser feitos pelo WhatsApp do CFC. Em contratação fora do estabelecimento, aplica-se o direito legal de arrependimento de sete dias, com devolução integral na hipótese legal. Nos demais casos, o CFC apresentará demonstrativo dos serviços efetivamente prestados e da devolução cabível. Se o CFC inviabilizar o serviço, oferecerá reposição sem custo ou a restituição legalmente cabível.',
-    '5. DADOS PESSOAIS\nOs dados serão usados para matrícula, execução, pagamento e obrigações legais. O compartilhamento será limitado ao necessário para essas finalidades. Solicitações podem ser enviadas ao canal do CFC.',
-    'Reserva–PR, ____ de __________________ de ______.\n\nCondutor: ________________________________________\n\nRepresentante do CFC: ______________________________'
-  ].join('\n\n');
+  recyclingText.value = recyclingAgreement({name,cpf,phone,recyclingProcess:v.process,payment:v.payment},amount);
   recyclingStatus.textContent = 'Contrato gerado. Confira e salve antes de fechar a ficha.';
 }
 
@@ -455,6 +443,10 @@ document.body.append(uploadDialog);
 $('add').before(photoButton);
 photoButton.onclick = () => {
   uploadForm.reset();
+  const rec = tab === 'recycling';
+  uploadHeading.textContent = rec ? 'Cadastrar condutor por foto' : 'Cadastrar por foto';
+  documentInputs.detran.parentElement.firstChild.textContent = rec ? '1. CNH do aluno' : '1. Taxa do DETRAN';
+  documentInputs.student.parentElement.firstChild.textContent = rec ? '2. Ficha de matrícula' : '2. Ficha do aluno e pagamentos';
   uploadStatus.textContent = 'JPG ou PDF, até 5 MB por arquivo. Os documentos serão enviados à API da OpenAI para leitura.';
   uploadDialog.showModal();
 };
@@ -499,6 +491,7 @@ function fillFromPhoto(data) {
 uploadForm.onsubmit = async event => {
   event.preventDefault();
   if (submitUpload.disabled) return;
+  const rec = tab === 'recycling';
   const payload = new FormData();
   for (const [key,input] of Object.entries(documentInputs)) {
     const file = input.files?.[0];
@@ -506,15 +499,25 @@ uploadForm.onsubmit = async event => {
       uploadStatus.textContent = 'Selecione dois arquivos JPG ou PDF de até 5 MB cada.';
       return;
     }
-    payload.append(key,file);
+    payload.append(rec && key==='detran'?'cnh':key,file);
   }
   submitUpload.disabled = cancelUpload.disabled = true;
   for (const input of Object.values(documentInputs)) input.disabled = true;
   uploadStatus.textContent = 'Lendo os dois documentos…';
   try {
-    const data = await request('/api/alunos/foto',{method:'POST',body:payload});
+    const data = await request(rec ? '/api/reciclagem/foto' : '/api/alunos/foto',{method:'POST',body:payload});
     if (!data.name?.trim()) throw new Error(data.notes || 'O nome não foi identificado. Confira e reenvie os documentos.');
-    fillFromPhoto(data);
+    if (rec) {
+      const digits = value => String(value || '').replace(/\D/g,'');
+      if (students.some(row=>(row.recordType==='reciclagem' || row.recyclingContract) && digits(data.cpf).length===11 && digits(row.cpf)===digits(data.cpf)))
+        throw new Error('Já existe uma matrícula de reciclagem com este CPF.');
+      openRecyclingRecord(null);
+      for (const [key,,limit] of rvDefinitions) {
+        if (key==='recyclingContract') continue;
+        rvFields[key].value=String(data[key] || '').slice(0,limit);
+      }
+      rvStatus.textContent='Confira os dados dos documentos e complete os campos em branco antes de salvar.';
+    } else fillFromPhoto(data);
     uploadDialog.close();
   } catch (error) {
     uploadStatus.textContent = error.message;
@@ -541,12 +544,10 @@ rvHead.append(rvHeading);
 const rvBody = node('div',undefined,'modal-body');
 const rvFields = {};
 const rvDefinitions = [
-  ['name','Nome completo',180],['cpf','CPF',20],['cnh','Número da CNH',20],['phone','WhatsApp',30],
-  ['address','Endereço completo',350],['recyclingProcess','Processo DETRAN (se houver)',50],
-  ['date','Data do cadastro',10,'date'],['recyclingMode','Modalidade',40],
-  ['recyclingProvider','Prestador autorizado do curso',180],['recyclingSchedule','Período e local ou plataforma',200],
-  ['recyclingScope','Serviços incluídos no contrato',1000],['amount','Valor contratado com o CFC (R$)',16,'number'],
-  ['payment','Forma de pagamento e vencimentos',350],['recyclingFees','Taxas ou despesas pagas à parte',350],
+  ['name','Nome completo',180],['cpf','CPF',20],['phone','WhatsApp',30],
+  ['recyclingProcess','Processo DETRAN (se houver)',50],['date','Data do cadastro',10,'date'],
+  ['recyclingMode','Modalidade',40],['amount','Valor da reciclagem (R$)',16,'number'],
+  ['payment','Forma de pagamento e vencimentos',350],
   ['recyclingContract','Texto do contrato',16000,'textarea']
 ];
 for (const [key,title,max,type] of rvDefinitions) {
@@ -595,21 +596,13 @@ function recyclingData() {
   return Object.fromEntries([...new FormData(rvForm)].map(([key,value])=>[key,value.trim()]));
 }
 
-rvGenerate.onclick = () => {
-  if (!rvForm.reportValidity()) return;
-  const v = recyclingData();
-  if (['name','cpf','cnh','address','recyclingMode','recyclingProvider','recyclingSchedule','recyclingScope','amount','payment'].some(key=>!v[key])) {
-    rvStatus.textContent = 'Complete a identificação, os dados do curso, o valor e a forma de pagamento para gerar o contrato.';
-    return;
-  }
-  if (v.recyclingContract && !confirm('Substituir o texto atual do contrato?')) return;
-  const amount = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(v.amount));
-  rvFields.recyclingContract.value = [
+function recyclingAgreement(v,amount) {
+  return [
     'CONTRATO DE PRESTAÇÃO DE SERVIÇOS — CURSO DE RECICLAGEM PARA CONDUTORES INFRATORES',
     'CONTRATADA: AUTO ESCOLA RESERVA VIP LTDA · CNPJ 65.081.277/0001-31\nAv. Coronel Rogério Borba, 1297, Sala 2, Centro, Reserva–PR · WhatsApp (42) 99923-0294.',
-    'CONTRATANTE: '+v.name+' · CPF '+v.cpf+' · CNH '+v.cnh+'\nEndereço: '+v.address+(v.phone ? '\nWhatsApp: '+v.phone : '')+(v.recyclingProcess ? '\nProcesso DETRAN: '+v.recyclingProcess : ''),
-    '1. OBJETO\nServiços incluídos: '+v.recyclingScope+'.\nModalidade: '+v.recyclingMode+'. Prestador autorizado do curso: '+v.recyclingProvider+'.\nPeríodo e local ou plataforma: '+v.recyclingSchedule+'.\nA execução e o registro do curso, a carga horária, a frequência e a avaliação seguem a regulamentação aplicável e as orientações do órgão de trânsito. Se houver prestador externo, a autoescola informará ao condutor quem executa cada etapa, preservadas as responsabilidades legais.',
-    '2. PREÇO E PAGAMENTO\nTotal contratado com a autoescola: '+amount+'.\nPagamento e vencimentos: '+v.payment+'.\nTaxas e despesas à parte: '+(v.recyclingFees || 'quando aplicáveis, devem ser informadas previamente e pagas ao órgão ou prestador responsável')+'. Serviços adicionais dependem de orçamento e aceite prévio.',
+    'CONTRATANTE: '+v.name+' · CPF '+v.cpf+(v.phone ? '\nWhatsApp: '+v.phone : '')+(v.recyclingProcess ? '\nProcesso DETRAN: '+v.recyclingProcess : ''),
+    '1. OBJETO\nA autoescola prestará ao condutor o curso de reciclagem para condutores infratores.'+(v.recyclingMode ? '\nModalidade: '+v.recyclingMode+'.' : ''),
+    '2. PREÇO E PAGAMENTO\nValor do curso de reciclagem: '+amount+'.\nPagamento e vencimentos: '+v.payment+'.',
     '3. OBRIGAÇÕES DA AUTOESCOLA\nExecutar os serviços descritos, comunicar alterações de agenda, orientar sobre documentação e etapas oficiais e fornecer comprovantes de pagamento e de serviços prestados. Se houver cancelamento por responsabilidade da autoescola, oferecer remarcação sem custo ou a restituição cabível, conforme os direitos do consumidor.',
     '4. OBRIGAÇÕES DO CONDUTOR\nFornecer documentos e informações corretas, manter os contatos atualizados, cumprir frequência, horários e avaliações exigidos e avisar impedimentos pelo canal da autoescola. O contrato não garante aprovação, conclusão em data fixa por ato do órgão de trânsito, regularização da CNH ou liberação para dirigir. O condutor deverá observar as restrições aplicáveis até a liberação oficial.',
     '5. REMARCAÇÃO, CANCELAMENTO E DEVOLUÇÃO\nPedidos serão recebidos pelo WhatsApp da autoescola. A escola informará a situação do serviço e, quando houver cancelamento, apresentará demonstrativo de valores pagos, serviços efetivamente executados e devolução cabível. Em contratação fora do estabelecimento, aplica-se o direito legal de arrependimento em sete dias e a restituição integral na hipótese legal.',
@@ -617,6 +610,18 @@ rvGenerate.onclick = () => {
     '7. VIA E ASSINATURAS\nO condutor receberá uma via deste contrato. As partes podem assinar fisicamente ou por meio eletrônico que permita verificar autoria e integridade.',
     'Reserva–PR, ____ de __________________ de ______.\n\nCondutor: ________________________________________\n\nRepresentante da Autoescola Reserva VIP: ________________________________________'
   ].join('\n\n');
+}
+
+rvGenerate.onclick = () => {
+  if (!rvForm.reportValidity()) return;
+  const v = recyclingData();
+  if (['name','cpf','amount','payment'].some(key=>!v[key])) {
+    rvStatus.textContent = 'Preencha nome, CPF, valor da reciclagem e forma de pagamento.';
+    return;
+  }
+  if (v.recyclingContract && !confirm('Substituir o texto atual do contrato?')) return;
+  const amount = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(v.amount));
+  rvFields.recyclingContract.value = recyclingAgreement(v,amount);
   rvStatus.textContent = 'Contrato gerado. Confira o texto e clique em Salvar.';
 };
 
@@ -1027,6 +1032,7 @@ cashForm.onsubmit=async event=>{
 
 selectTab('overview');
 load();
+
 
 
 
