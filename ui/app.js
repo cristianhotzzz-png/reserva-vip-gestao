@@ -84,12 +84,19 @@ function render() {
 }
 
 function selectTab(next) {
+  const wasCard = tab==='card';
+  cardPanel.hidden = next!=='card';
   const wasCash = ['cash','personal'].includes(tab);
   const isCash = ['cash','personal'].includes(next);
   tab = next;
-  if (isCash || wasCash) {
+  if (isCash || wasCash || wasCard || next==='card') {
     cashPanel.hidden = !isCash;
-    for (const child of originalMain) child.hidden = isCash;
+    for (const child of originalMain) child.hidden = isCash || next==='card';
+  }
+  sessionStorage.setItem('rv-active-tab',next);
+  if (next==='card') {
+    for(const button of document.querySelectorAll('[data-tab]')) {button.classList.toggle('active',button.dataset.tab===next);button.setAttribute('aria-pressed',String(button.dataset.tab===next));}
+    return;
   }
   if (isCash) {
     for (const button of document.querySelectorAll('[data-tab]')) {
@@ -514,6 +521,7 @@ uploadForm.onsubmit = async event => {
       openRecyclingRecord(null);
       for (const [key,,limit] of rvDefinitions) {
         if (key==='recyclingContract') continue;
+        if (key==='date' && !/^\d{4}-\d{2}-\d{2}$/.test(data.date || '')) continue;
         rvFields[key].value=String(data[key] || '').slice(0,limit);
       }
       rvStatus.textContent='Confira os dados dos documentos e complete os campos em branco antes de salvar.';
@@ -576,12 +584,21 @@ const rvClose = node('button','Fechar','secondary');
 const rvSave = node('button','Salvar','primary');
 for (const button of [rvGenerate,rvPrint,rvClose]) button.type = 'button';
 rvSave.type = 'submit';
-rvClose.onclick = () => rvDialog.close();
+rvClose.onclick = () => {if (canCloseRecycling()) rvDialog.close();};
 rvFooter.append(rvClose,rvGenerate,rvPrint,rvSave);
 rvForm.append(rvHead,rvBody,rvFooter);
 rvDialog.append(rvForm);
 document.body.append(rvDialog);
-let rvCurrent;
+let rvCurrent, rvBaseline;
+function hasRecyclingChanges() {
+  return rvDialog.open && JSON.stringify(recyclingData())!==rvBaseline;
+}
+function canCloseRecycling() {
+  return !rvSave.disabled && (!hasRecyclingChanges() || confirm('Fechar e descartar as alterações desta ficha?'));
+}
+window.addEventListener('beforeunload',event=>{
+  if (rvSave.disabled || hasRecyclingChanges()) {event.preventDefault();event.returnValue='';}
+});
 
 function openRecyclingRecord(row) {
   rvCurrent = row || {id:crypto.randomUUID(),revision:0};
@@ -589,6 +606,7 @@ function openRecyclingRecord(row) {
   for (const [key,input] of Object.entries(rvFields)) input.value = rvCurrent[key] || '';
   if (!row) rvFields.date.value = today();
   rvStatus.textContent = '';
+  rvBaseline=JSON.stringify(recyclingData());
   rvDialog.showModal();
 }
 
@@ -622,20 +640,21 @@ rvGenerate.onclick = () => {
   if (v.recyclingContract && !confirm('Substituir o texto atual do contrato?')) return;
   const amount = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(v.amount));
   rvFields.recyclingContract.value = recyclingAgreement(v,amount);
-  rvStatus.textContent = 'Contrato gerado. Confira o texto e clique em Salvar.';
+  void saveRecyclingRecord();
 };
 
-rvPrint.onclick = () => {
+rvPrint.onclick = async () => {
   const contract = rvFields.recyclingContract.value.trim();
   if (!contract) { rvStatus.textContent = 'Gere o contrato antes de imprimir.'; return; }
+  if (hasRecyclingChanges() && !(await saveRecyclingRecord())) return;
   $('paper').textContent = contract;
   window.print();
 };
 
-rvDialog.addEventListener('cancel',event=>{ if (rvSave.disabled) event.preventDefault(); });
-rvForm.onsubmit = async event => {
-  event.preventDefault();
-  if (rvSave.disabled) return;
+rvDialog.addEventListener('cancel',event=>{ if (!canCloseRecycling()) event.preventDefault(); });
+rvForm.onsubmit = event => {event.preventDefault();void saveRecyclingRecord();};
+async function saveRecyclingRecord() {
+  if (rvSave.disabled || !rvForm.reportValidity()) return false;
   const record = recyclingData();
   const payload = {...rvCurrent,category:'',stage:'Matrícula',service:'',notes:'',contract:'',signedOn:'',...record,recordType:'reciclagem'};
   const controls = rvForm.querySelectorAll('button,input,select,textarea');
@@ -645,10 +664,14 @@ rvForm.onsubmit = async event => {
       method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
     });
     rvCurrent = saved;
-    students = [saved,...students.filter(row=>row.id!==saved.id)];
+    const records=await request('/api/alunos',{cache:'no-store'});
+    if(!records.some(row=>row.id===saved.id && row.revision>=saved.revision && row.recordType==='reciclagem')) throw new Error('A ficha ainda não foi confirmada pelo banco. Mantenha esta janela aberta e tente salvar novamente.');
+    rvBaseline=JSON.stringify(record);
+    students = records;
     rvStatus.textContent = 'Cadastro e contrato salvos.';
     render();
-  } catch (error) { rvStatus.textContent = error.message; }
+    return true;
+  } catch (error) { rvStatus.textContent = error.message; return false; }
   finally { for (const control of controls) control.disabled = false; }
 };
 
@@ -1030,15 +1053,43 @@ cashForm.onsubmit=async event=>{
   finally {for(const field of fields) field.disabled=false;}
 };
 
-selectTab('overview');
+const cardTab=node('button','Simulação de cartão','nav');
+cardTab.type='button';
+cardTab.dataset.tab='card';
+cashTab.after(cardTab);
+cardTab.onclick=()=>selectTab('card');
+const cardPanel=node('section',undefined,'panel');
+cashMain.append(cardPanel);
+const cardBody=node('div',undefined,'modal-body');
+cardPanel.append(cardBody);
+cardBody.append(node('h1','Simulação de cartão'));
+const cardValue=node('input');
+cardValue.type='number';cardValue.step='0.01';cardValue.min='0.01';cardValue.max='10000000';
+const cardLabel=node('label','Valor líquido que a autoescola quer receber (R$)');
+cardLabel.append(cardValue);
+const installments=node('select');
+const termLabel=node('label','Parcelas no crédito');
+termLabel.append(installments);
+for(let n=1;n<=12;n++) installments.add(new Option(n+'x',String(n)));
+const cardResult=node('p');cardResult.setAttribute('aria-live','polite');
+cardBody.append(cardLabel,termLabel,cardResult);
+// Percentual total descontado da venda, em pontos-base, por número de parcelas.
+const cardRates=Object.freeze({});
+function calculateCard() {
+  const rate=cardRates[installments.value];
+  if(!Number.isInteger(rate) || rate<0 || rate>=10000) {
+    cardResult.textContent='Aguardando a tabela de taxas da maquininha para esta quantidade de parcelas.';
+    return;
+  }
+  const net=Math.round(cardValue.valueAsNumber*100);
+  if(!cardValue.validity.valid || !Number.isSafeInteger(net) || net<1) {cardResult.textContent='Informe o valor líquido desejado.';return}
+  const gross=Math.ceil(net*10000/(10000-rate));
+  const parts=Number(installments.value),base=Math.floor(gross/parts),remainder=gross%parts;
+  const split=remainder ? remainder+'x de '+cashMoney(base+1)+' e '+(parts-remainder)+'x de '+cashMoney(base) : parts+'x de '+cashMoney(base);
+  cardResult.textContent='Cobrar '+cashMoney(gross)+' no cartão · '+split+'.';
+}
+cardValue.oninput=installments.onchange=calculateCard;
+calculateCard();
+const lastTab=sessionStorage.getItem('rv-active-tab');
+selectTab(['overview','students','recycling','contracts','cash','personal','card'].includes(lastTab)?lastTab:'overview');
 load();
-
-
-
-
-
-
-
-
-
-
