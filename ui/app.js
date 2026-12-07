@@ -84,7 +84,21 @@ function render() {
 }
 
 function selectTab(next) {
+  const wasCash = tab === 'cash';
   tab = next;
+  if (tab === 'cash' || wasCash) {
+    cashPanel.hidden = tab !== 'cash';
+    for (const child of originalMain) child.hidden = tab === 'cash';
+  }
+  if (tab === 'cash') {
+    for (const button of document.querySelectorAll('[data-tab]')) {
+      button.classList.toggle('active',button.dataset.tab === tab);
+      button.setAttribute('aria-pressed',String(button.dataset.tab === tab));
+    }
+    drawCash();
+    if (!cashLoaded && !cashRefresh.disabled) void loadCash();
+    return;
+  }
   const info = {
     overview:['Visão geral','Acompanhe as matrículas e os contratos da Reserva VIP.'],
     students:['Alunos','Consulte e atualize as fichas de matrícula.'],
@@ -723,8 +737,196 @@ nfForm.onsubmit = event => {
 };
 
 
+
+const cashTab = node('button','Caixa','nav');
+cashTab.type = 'button';
+cashTab.dataset.tab = 'cash';
+document.querySelector('[data-tab="contracts"]').after(cashTab);
+cashTab.onclick = () => selectTab('cash');
+const cashMain = document.querySelector('main');
+const originalMain = [...cashMain.children];
+const cashPanel = node('section');
+cashPanel.hidden = true;
+cashMain.append(cashPanel);
+const cashHeading = node('header');
+const cashTitle = node('div');
+cashTitle.append(node('h1','Caixa'),node('p','Movimentos da autoescola e compromissos previstos.'));
+const cashNew = node('button','Novo lançamento','primary');
+cashNew.type='button';
+cashHeading.append(cashTitle,cashNew);
+const cashFilters = node('div',undefined,'filters');
+const cashRange = node('select');
+cashRange.setAttribute('aria-label','Período');
+for (const label of ['Diário','Semanal','Mensal']) cashRange.add(new Option(label,label));
+cashRange.value='Mensal';
+const cashDay = node('input');
+cashDay.type='date';
+cashDay.setAttribute('aria-label','Data de referência');
+const cashRefresh = node('button','Atualizar','secondary');
+cashRefresh.type='button';
+cashFilters.append(cashRange,cashDay,cashRefresh);
+const cashStats = node('div',undefined,'stats');
+const cashNote = node('p');
+const cashStatus = node('p');
+cashStatus.setAttribute('role','status');
+const cashWrap = node('div',undefined,'panel table-wrap');
+const cashTable = node('table');
+const cashHead = node('thead');
+const cashHeadRow = node('tr');
+for (const label of ['Data','Lançamento','Movimento','Situação','Valor','Ação']) cashHeadRow.append(node('th',label));
+cashHead.append(cashHeadRow);
+const cashRows = node('tbody');
+cashTable.append(cashHead,cashRows);
+cashWrap.append(cashTable);
+cashPanel.append(cashHeading,cashFilters,cashStats,cashNote,cashStatus,cashWrap);
+let cashData = [];
+let cashLoaded = false;
+const cashCurrency = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
+const cashMoney = cents => cashCurrency.format(cents/100);
+const dateKey = date => date.toISOString().slice(0,10);
+
+function cashWindow(day,span) {
+  const first = new Date(day+'T00:00:00Z');
+  const end = new Date(first);
+  if (span==='Semanal') {
+    first.setUTCDate(first.getUTCDate()-(first.getUTCDay()+6)%7);
+    end.setTime(first.getTime());
+    end.setUTCDate(end.getUTCDate()+6);
+  } else if (span==='Mensal') {
+    first.setUTCDate(1);
+    end.setUTCMonth(end.getUTCMonth()+1,0);
+  }
+  return [dateKey(first),dateKey(end)];
+}
+
+function drawCash() {
+  const [start,end] = cashWindow(cashDay.value || today(),cashRange.value);
+  const dateOf = row => row.settled_on || row.entry_date;
+  const rows = cashData.filter(row=>dateOf(row)>=start && dateOf(row)<=end)
+    .sort((a,b)=>dateOf(a).localeCompare(dateOf(b)));
+  const sum = (kind,status) => rows.filter(row=>row.kind===kind && row.status===status).reduce((n,row)=>n+Number(row.cents),0);
+  const confirmed = cashData.filter(row=>row.status==='confirmado' && dateOf(row)<=end);
+  const opening = confirmed.filter(row=>row.kind==='abertura').sort((a,b)=>dateOf(a).localeCompare(dateOf(b)))[0];
+  const fromOpening = opening ? confirmed.filter(row=>dateOf(row)>=dateOf(opening)) : [];
+  const last = fromOpening.map(dateOf).sort().at(-1);
+  const balance = fromOpening.reduce((n,row)=>n+(row.kind==='saida'?-Number(row.cents):Number(row.cents)),0);
+  cashStats.replaceChildren(...[
+    ['Entradas confirmadas',sum('entrada','confirmado')],['Saídas confirmadas',sum('saida','confirmado')],
+    ['A receber no período',sum('entrada','previsto')],['A pagar no período',sum('saida','previsto')],
+    ['Saldo registrado até '+(last ? localDate(last) : 'o período'),opening ? balance : null]
+  ].map(([label,value])=>{const card=node('div',undefined,'stat');card.append(node('span',label),node('strong',cashLoaded&&value!==null?cashMoney(value):'—'));return card}));
+  cashNote.textContent = 'Período: '+localDate(start)+' a '+localDate(end)+'. O saldo usa a abertura e os movimentos confirmados registrados.';
+  cashRows.replaceChildren(...rows.map(row=>{
+    const tr=node('tr');
+    const action=node('td');
+    const edit=node('button','Editar','secondary');
+    edit.type='button';
+    edit.onclick=()=>openCashEntry(row);
+    if (row.kind!=='abertura') action.append(edit);
+    tr.append(node('td',localDate(dateOf(row))),node('td',row.description),
+      node('td',({entrada:'Entrada',saida:'Saída',abertura:'Saldo inicial'})[row.kind]),
+      node('td',row.status==='confirmado'?'Confirmado':'Previsto'),node('td',cashMoney(Number(row.cents))),action);
+    return tr;
+  }));
+}
+async function loadCash() {
+  cashRefresh.disabled=true;
+  cashStatus.textContent='Carregando lançamentos…';
+  try {
+    const rows=await request('/api/caixa',{cache:'no-store'});
+    if (!Array.isArray(rows)) throw new Error('Resposta inválida do caixa.');
+    cashData=rows;
+    cashLoaded=true;
+    drawCash();
+    cashStatus.textContent='';
+  } catch (error) { cashStatus.textContent=error.message; }
+  finally { cashRefresh.disabled=false; }
+}
+cashDay.value=today();
+cashDay.onchange=cashRange.onchange=drawCash;
+cashRefresh.onclick=loadCash;
+
+const cashDialog=node('dialog');
+const cashForm=node('form');
+const cashModalHead=node('div',undefined,'modal-head');
+const cashModalTitle=node('h2','Lançamento de caixa');
+cashModalTitle.id='cashModalTitle';
+cashDialog.setAttribute('aria-labelledby',cashModalTitle.id);
+cashModalHead.append(cashModalTitle);
+const cashBody=node('div',undefined,'modal-body');
+const cashFields={};
+for (const [key,label,type,list] of [
+  ['description','Descrição','text'],['kind','Movimento','select',[['entrada','Entrada'],['saida','Saída']]],
+  ['amount','Valor (R$)','number'],['entry_date','Data ou vencimento','date'],
+  ['status','Situação','select',[['previsto','Previsto'],['confirmado','Confirmado']]],['settled_on','Data do pagamento ou recebimento','date']
+]) {
+  const wrapper=node('label',label);
+  const field=node(type==='select'?'select':'input');
+  field.required=true;
+  if (list) for(const [value,name] of list) field.add(new Option(name,value));
+  else field.type=type;
+  if (key==='description') field.maxLength=220;
+  if (key==='amount') { field.min='0.01';field.max='1000000000';field.step='0.01'; }
+  wrapper.append(field);
+  cashBody.append(wrapper);
+  cashFields[key]=field;
+}
+const cashError=node('p');
+cashError.setAttribute('role','alert');
+cashBody.append(cashError);
+const cashFooter=node('footer');
+const cashClose=node('button','Fechar','secondary');
+const cashSave=node('button','Salvar','primary');
+cashClose.type='button';
+cashSave.type='submit';
+cashClose.onclick=()=>cashDialog.close();
+cashFooter.append(cashClose,cashSave);
+cashForm.append(cashModalHead,cashBody,cashFooter);
+cashDialog.append(cashForm);
+document.body.append(cashDialog);
+let cashId;
+function adjustCashDate() {
+  const field=cashFields.settled_on;
+  const confirmed=cashFields.status.value==='confirmado';
+  field.parentElement.hidden=!confirmed;
+  field.required=confirmed;
+  if(confirmed&&!field.value) field.value=today();
+}
+cashFields.status.onchange=adjustCashDate;
+function openCashEntry(row) {
+  cashId=row?.id || crypto.randomUUID();
+  cashForm.reset();
+  cashFields.description.value=row?.description || '';
+  cashFields.kind.value=row?.kind || 'entrada';
+  cashFields.amount.value=row ? (Number(row.cents)/100).toFixed(2) : '';
+  cashFields.entry_date.value=row?.entry_date || today();
+  cashFields.status.value=row?.status || 'previsto';
+  cashFields.settled_on.value=row?.settled_on || '';
+  cashError.textContent='';
+  adjustCashDate();
+  cashDialog.showModal();
+}
+cashNew.onclick=()=>openCashEntry();
+cashDialog.addEventListener('cancel',event=>{if(cashSave.disabled) event.preventDefault()});
+cashForm.onsubmit=async event=>{
+  event.preventDefault();
+  if(cashSave.disabled) return;
+  const v=Object.fromEntries(Object.entries(cashFields).map(([key,field])=>[key,field.value]));
+  const {amount,...record}=v;
+  const fields=cashForm.querySelectorAll('button,input,select');
+  for(const field of fields) field.disabled=true;
+  try {
+    await request('/api/caixa',{method:'PUT',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({...record,id:cashId,cents:Math.round(Number(amount)*100),settled_on:v.status==='confirmado'?v.settled_on:null})});
+    cashDialog.close();
+    await loadCash();
+  } catch(error) { cashError.textContent=error.message; }
+  finally {for(const field of fields) field.disabled=false;}
+};
+
 selectTab('overview');
 load();
+
 
 
 
