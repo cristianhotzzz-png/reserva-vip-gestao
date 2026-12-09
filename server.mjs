@@ -1,12 +1,16 @@
 import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {Readable} from 'node:stream';
+import {createHmac,timingSafeEqual} from 'node:crypto';
 import worker from './dist/server/index.js';
 
 const url = process.env.SUPABASE_URL;
 const key = process.env.SUPABASE_PUBLISHABLE_KEY;
 const origin = process.env.RENDER_EXTERNAL_URL || 'http://localhost:3000';
 const ownerEmail = 'cristianhotz@hotmail.com';
+const cashPinCookie = 'rv_cash_access';
+const cashToken = () => createHmac('sha256',process.env.CASH_PIN_SECRET || '').update('reserva-vip-caixa').digest('base64url');
+const cashCookie = (value, age) => cashPinCookie+'='+value+'; Path=/api/; HttpOnly; SameSite=Strict; Max-Age='+age+secure;
 const secure = origin.startsWith('https:') ? '; Secure' : '';
 const cookie = (value, age) => 'rv_session='+value+'; Path=/; HttpOnly; SameSite=Lax; Max-Age='+age+secure;
 const supabase = (path, init = {}, token) => fetch(url+path,{
@@ -188,6 +192,27 @@ async function cashRoute(request, token, authenticated) {
   return reply.ok ? cashJson({ok:true}) : cashJson({error:'Não foi possível salvar o lançamento.'},502);
 }
 
+function validCashAccess(request) {
+  const received=request.headers.get('Cookie')?.match(/(?:^|; *)rv_cash_access=([A-Za-z0-9_-]+)/)?.[1] || '';
+  const expected=cashToken();
+  const a=Buffer.from(received),b=Buffer.from(expected);
+  return Boolean(process.env.CASH_PIN_SECRET && a.length===b.length && timingSafeEqual(a,b));
+}
+
+async function cashAuthRoute(request, authenticated) {
+  if (!authenticated) return cashJson({error:'Entre no painel para acessar o caixa.'},401);
+  if (request.method==='GET') return validCashAccess(request) ? cashJson({ok:true}) : cashJson({error:'Informe o PIN do caixa.'},401);
+  if (request.method!=='POST') return cashJson({error:'Método inválido.'},405);
+  if (request.headers.get('Origin')!==origin) return cashJson({error:'Origem inválida.'},403);
+  if (!process.env.CASH_PIN || !process.env.CASH_PIN_SECRET) return cashJson({error:'A proteção do caixa ainda não foi configurada.'},503);
+  let pin='';
+  try { const body=await request.json(); pin=String(body?.pin || ''); }
+  catch { return cashJson({error:'Informe o PIN.'},400); }
+  const a=Buffer.from(pin),b=Buffer.from(process.env.CASH_PIN);
+  if (a.length!==b.length || !timingSafeEqual(a,b)) return cashJson({error:'PIN incorreto.'},401);
+  return new Response(JSON.stringify({ok:true}),{headers:{'Content-Type':'application/json','Cache-Control':'no-store','Set-Cookie':cashCookie(cashToken(),28800)}});
+}
+
 async function route(request) {
   const path=new URL(request.url).pathname;
   if(path==='/reserva-vip.jpg') return new Response(await readFile(new URL('./reserva-vip.jpg',import.meta.url)),{headers:{'Content-Type':'image/jpeg','Cache-Control':'public, max-age=3600'}});
@@ -216,7 +241,8 @@ async function route(request) {
       if(user.email?.toLowerCase()===ownerEmail && user.email_confirmed_at && !user.is_anonymous) headers.set('oai-authenticated-user-id',user.id);
     }
   }
-  if(path==='/api/caixa') return cashRoute(request,token,headers.has('oai-authenticated-user-id'));
+  if(path==='/api/caixa-auth') return cashAuthRoute(request,headers.has('oai-authenticated-user-id'));
+  if(path==='/api/caixa') return validCashAccess(request) ? cashRoute(request,token,headers.has('oai-authenticated-user-id')) : cashJson({error:'Desbloqueie o caixa com seu PIN.'},401);
   if(path==='/api/reciclagem/foto') return readStudentPhoto(request,headers.has('oai-authenticated-user-id'),true);
   if(path==='/api/alunos/foto') return readStudentPhoto(request,headers.has('oai-authenticated-user-id'));
   if(path==='/' && !headers.has('oai-authenticated-user-id')) return new Response(null,{status:303,headers:{Location:'/login'}});
@@ -237,3 +263,4 @@ http.createServer(async (incoming,outgoing)=>{
     outgoing.end('Serviço temporariamente indisponível.');
   }
 }).listen(process.env.PORT || 3000,'0.0.0.0');
+
