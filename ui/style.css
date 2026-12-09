@@ -11,4 +11,6 @@
 .cash-ledger :is(th,td):last-child{position:sticky;right:0;background:#fff;box-shadow:-1px 0 var(--line)}
 .cash-ledger th:last-child{background:#f7f9fc}
 @media(max-width:620px){.cash-ledger td:last-child{white-space:normal;padding:6px 8px}.cash-ledger .cash-switch{white-space:nowrap;margin:3px 0}}
+.cash-advisor{padding:18px 20px;border-left:4px solid #e6b83f;background:#fffdf5}.cash-advisor h2{margin-bottom:7px}.cash-advisor p{color:#355141;max-width:920px}.cash-advisor[hidden]{display:none!important}
+
 

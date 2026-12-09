@@ -84,6 +84,7 @@ function render() {
 }
 
 function selectTab(next) {
+  if (['cash','personal'].includes(next) && !cashUnlocked) { void unlockCash(next); return; }
   const wasCard = tab==='card';
   cardPanel.hidden = next!=='card';
   const wasCash = ['cash','personal'].includes(tab);
@@ -772,10 +773,10 @@ const cashTab = node('button','Caixa','nav');
 cashTab.type = 'button';
 cashTab.dataset.tab = 'cash';
 document.querySelector('[data-tab="contracts"]').after(cashTab);
-cashTab.onclick = () => selectTab('cash');
+cashTab.onclick = () => unlockCash('cash');
 const personalTab=node('button','Caixa Cristian','nav');
 personalTab.dataset.tab='personal';
-personalTab.onclick=()=>selectTab('personal');
+personalTab.onclick=()=>unlockCash('personal');
 cashTab.after(personalTab);
 const brandImage=node('img');
 brandImage.src='/reserva-vip.jpg';
@@ -820,8 +821,15 @@ const cashRows = node('tbody');
 cashTable.append(cashHead,cashRows);
 cashWrap.append(cashTable);
 cashPanel.append(cashHeading,cashFilters,cashStats,cashNote,cashStatus,cashWrap);
+const advice=node('section',undefined,'panel cash-advisor');
+const adviceTitle=node('h2','Conselheiro financeiro');
+const adviceText=node('p','Vamos olhar os números com calma e organizar o próximo passo, sem pressão.');
+advice.append(adviceTitle,adviceText);
+cashPanel.insertBefore(advice,cashWrap);
 let cashData = [];
 let cashLoaded = false;
+let cashUnlocked = false;
+let requestedCashTab = 'cash';
 const cashCurrency = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
 const cashMoney = cents => cashCurrency.format(cents/100);
 const dateKey = date => date.toISOString().slice(0,10);
@@ -853,6 +861,33 @@ chartBox.append(node('h2','Saldo e despesas'),chartCaption,chart,chartDetails);
 const extra=node('section',undefined,'cash-budgets');
 cashPanel.append(chartBox,extra);
 const cashApi=()=>'/api/caixa?scope='+(tab==='personal'?'pessoal':'empresa');
+const pinDialog=node('dialog');
+const pinForm=node('form');
+const pinHead=node('div',undefined,'modal-head');
+pinHead.append(node('h2','Acesso ao caixa'));
+const pinBody=node('div',undefined,'modal-body');
+const pinLabel=node('label','PIN de acesso');
+const pinInput=node('input');
+pinInput.type='password';pinInput.inputMode='numeric';pinInput.autocomplete='one-time-code';pinInput.maxLength=4;pinInput.pattern='[0-9]{4}';pinInput.required=true;pinInput.placeholder='••••';
+pinLabel.append(pinInput);
+const pinMessage=node('p','Digite o PIN para abrir a área financeira.');
+pinBody.append(pinLabel,pinMessage);
+const pinFooter=node('footer');
+const pinCancel=node('button','Cancelar','secondary');pinCancel.type='button';pinCancel.onclick=()=>pinDialog.close();
+const pinSubmit=node('button','Entrar','primary');pinSubmit.type='submit';pinFooter.append(pinCancel,pinSubmit);
+pinForm.append(pinHead,pinBody,pinFooter);pinDialog.append(pinForm);document.body.append(pinDialog);
+async function unlockCash(next='cash'){
+  requestedCashTab=next;
+  if(cashUnlocked){selectTab(next);return}
+  try { await request('/api/caixa-auth',{cache:'no-store'}); cashUnlocked=true; selectTab(next); return; }
+  catch { pinInput.value='';pinMessage.textContent='Digite o PIN para abrir a área financeira.';pinDialog.showModal();pinInput.focus(); }
+}
+pinForm.onsubmit=async event=>{
+  event.preventDefault();pinSubmit.disabled=true;pinMessage.textContent='Verificando…';
+  try { await request('/api/caixa-auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:pinInput.value})});cashUnlocked=true;pinDialog.close();selectTab(requestedCashTab); }
+  catch(error){pinMessage.textContent=error.message;pinInput.select();}
+  finally{pinSubmit.disabled=false;}
+};
 const effective=r=>r.settled_on || r.entry_date;
 const signed=r=>r.kind==='saida'?-Number(r.cents):Number(r.cents);
 const confirmedBalance=d=>cashData.reduce((n,r)=>n+(r.status==='confirmado' && effective(r)<=d?signed(r):0),0);
@@ -908,6 +943,15 @@ function drawCash(){
   });
   const saldo=node('div',undefined,'stat');saldo.append(node('span','Saldo atual · '+localDate(today())),node('strong',cashLoaded?cashMoney(confirmedBalance(today())):'—'));
   cashStats.replaceChildren(...cards,saldo);
+  if(tab==='cash' && cashLoaded){
+    const future=cashData.filter(r=>r.status==='previsto'&&r.precision==='dia'&&r.entry_date>=today());
+    const incoming=future.filter(r=>r.kind==='entrada').reduce((n,r)=>n+Number(r.cents),0);
+    const outgoing=future.filter(r=>r.kind==='saida').reduce((n,r)=>n+Number(r.cents),0);
+    const balance=confirmedBalance(today());
+    adviceText.textContent='Vamos por partes: o saldo registrado hoje é '+cashMoney(balance)+'. Há '+cashMoney(incoming)+' em entradas previstas e '+cashMoney(outgoing)+' em saídas previstas com data. Confira primeiro os vencimentos próximos e o dinheiro que já está confirmado; depois decidimos juntos o que pode esperar e o que precisa de atenção. Estou aqui para organizar isso com você, com calma.';
+  }else if(tab==='personal'){
+    adviceText.textContent='Vamos olhar as contas pessoais sem julgamento. Primeiro separamos o que vence logo, o que já foi pago e o que pode ser planejado. Um passo de cada vez; os números servem para ajudar você a decidir com mais tranquilidade.';
+  }
   cashNote.textContent='Período de '+localDate(start)+' a '+localDate(end)+'.';
   adjustButton.disabled=!cashLoaded;
   function makeRow(r){
@@ -1100,5 +1144,7 @@ function calculateCard() {
 cardValue.oninput=installments.onchange=calculateCard;
 calculateCard();
 const lastTab=sessionStorage.getItem('rv-active-tab');
-selectTab(['overview','students','recycling','contracts','cash','personal','card'].includes(lastTab)?lastTab:'overview');
+const initialTab=['overview','students','recycling','contracts','cash','personal','card'].includes(lastTab)?lastTab:'overview';
+if(['cash','personal'].includes(initialTab)) void unlockCash(initialTab); else selectTab(initialTab);
 load();
+
